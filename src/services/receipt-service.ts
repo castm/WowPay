@@ -1,0 +1,109 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { createId } from '@/src/lib/ids';
+import { nowIso } from '@/src/lib/time';
+import type { ReceiptRecord } from '@/src/lib/types';
+import type { AlipayAccountLogEntry } from '@/src/lib/alipay';
+
+interface ReceiptRow {
+  id: string;
+  alipay_account_id: string;
+  account_log_id: string;
+  alipay_order_no: string | null;
+  merchant_order_no: string | null;
+  direction: string;
+  amount_cents: number;
+  trans_dt: string;
+  other_account: string | null;
+  receipt_type: string | null;
+  trans_memo: string | null;
+  biz_desc: string | null;
+  biz_nos: string | null;
+  raw_json: string;
+  matched_order_id: string | null;
+  match_state: string;
+  created_at: string;
+}
+
+function mapReceiptRow(row: ReceiptRow): ReceiptRecord {
+  return {
+    id: row.id,
+    alipayAccountId: row.alipay_account_id,
+    accountLogId: row.account_log_id,
+    alipayOrderNo: row.alipay_order_no,
+    merchantOrderNo: row.merchant_order_no,
+    direction: row.direction,
+    amountCents: row.amount_cents,
+    transDt: row.trans_dt,
+    otherAccount: row.other_account,
+    receiptType: row.receipt_type,
+    transMemo: row.trans_memo,
+    bizDesc: row.biz_desc,
+    bizNos: row.biz_nos,
+    rawJson: row.raw_json,
+    matchedOrderId: row.matched_order_id,
+    matchState: row.match_state,
+    createdAt: row.created_at
+  };
+}
+
+export function insertReceiptIfNew(
+  database: DatabaseSync,
+  alipayAccountId: string,
+  entry: AlipayAccountLogEntry
+): { inserted: boolean; receipt: ReceiptRecord | null } {
+  const existing = database
+    .prepare('SELECT * FROM receipts WHERE account_log_id = ?')
+    .get(entry.accountLogId) as ReceiptRow | undefined;
+  if (existing) return { inserted: false, receipt: mapReceiptRow(existing) };
+  const id = createId('rcp');
+  const now = nowIso();
+  database
+    .prepare(
+      `INSERT INTO receipts
+       (id, alipay_account_id, account_log_id, alipay_order_no, merchant_order_no, direction, amount_cents,
+        trans_dt, other_account, receipt_type, trans_memo, biz_desc, biz_nos, raw_json, matched_order_id, match_state, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'unmatched', ?)`
+    )
+    .run(
+      id,
+      alipayAccountId,
+      entry.accountLogId,
+      entry.alipayOrderNo ?? null,
+      entry.merchantOrderNo ?? null,
+      entry.direction,
+      entry.amountCents,
+      entry.transDt,
+      entry.otherAccount ?? null,
+      entry.type ?? null,
+      entry.transMemo ?? null,
+      entry.bizDesc ?? null,
+      entry.bizNos ?? null,
+      JSON.stringify(entry.raw),
+      now
+    );
+  const receipt = database.prepare('SELECT * FROM receipts WHERE id = ?').get(id) as unknown as ReceiptRow;
+  return { inserted: true, receipt: mapReceiptRow(receipt) };
+}
+
+export function listReceipts(database: DatabaseSync): ReceiptRecord[] {
+  const rows = database
+    .prepare('SELECT * FROM receipts ORDER BY created_at DESC LIMIT 200')
+    .all() as unknown as ReceiptRow[];
+  return rows.map(mapReceiptRow);
+}
+
+export function getReceiptById(database: DatabaseSync, id: string): ReceiptRecord | null {
+  const row = database.prepare('SELECT * FROM receipts WHERE id = ?').get(id) as ReceiptRow | undefined;
+  return row ? mapReceiptRow(row) : null;
+}
+
+export function updateReceiptMatchState(
+  database: DatabaseSync,
+  receiptId: string,
+  matchState: string,
+  matchedOrderId: string | null
+): void {
+  database
+    .prepare('UPDATE receipts SET match_state = ?, matched_order_id = ? WHERE id = ?')
+    .run(matchState, matchedOrderId, receiptId);
+}
