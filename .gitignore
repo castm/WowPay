@@ -21,6 +21,7 @@ logs/
 !.env.example
 
 # Key and certificate files
+secrets/
 private_key
 public_key
 .private_key
