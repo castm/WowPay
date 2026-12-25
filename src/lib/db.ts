@@ -181,6 +181,14 @@ const MIGRATIONS: string[] = [
   ALTER TABLE operation_runtime_state ADD COLUMN last_covered_until TEXT;
 
   DELETE FROM settings WHERE key IN ('default_match_mode', 'match_memo_fields', 'order_expire_seconds');
+  `,
+  `
+  CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_receipts_created_at ON receipts (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_events_created_at ON events (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_created_at ON webhook_deliveries (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_alipay_accounts_created_at ON alipay_accounts (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_apps_created_at ON apps (created_at DESC, id DESC);
   `
 ];
 

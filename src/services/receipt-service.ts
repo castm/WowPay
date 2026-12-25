@@ -1,5 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  descriptorLabels,
+  RECEIPT_MATCH_STATE_DESCRIPTORS
+} from '@/src/lib/admin-display-formatters';
 import { createId } from '@/src/lib/ids';
+import {
+  enumSearchExpression,
+  queryPaginated,
+  type ListPage,
+  type ListQuery
+} from '@/src/lib/list-query';
 import { nowIso } from '@/src/lib/time';
 import type { ReceiptRecord } from '@/src/lib/types';
 import type { AlipayAccountLogEntry } from '@/src/lib/alipay';
@@ -90,6 +100,33 @@ export function listReceipts(database: DatabaseSync): ReceiptRecord[] {
     .prepare('SELECT * FROM receipts ORDER BY created_at DESC LIMIT 200')
     .all() as unknown as ReceiptRow[];
   return rows.map(mapReceiptRow);
+}
+
+const RECEIPT_MATCH_STATE_SEARCH_LABELS = descriptorLabels(RECEIPT_MATCH_STATE_DESCRIPTORS);
+
+export function searchReceipts(database: DatabaseSync, query: ListQuery): ListPage<ReceiptRecord> {
+  return queryPaginated<ReceiptRow, ReceiptRecord>(
+    database,
+    {
+      selectSql: 'SELECT r.*',
+      fromSql: 'FROM receipts r',
+      orderBySql: 'r.created_at DESC, r.id DESC',
+      searchColumns: [
+        'r.account_log_id',
+        'r.alipay_order_no',
+        'r.merchant_order_no',
+        'r.trans_memo',
+        'r.biz_desc',
+        'r.other_account',
+        'r.receipt_type',
+        enumSearchExpression('r.match_state', RECEIPT_MATCH_STATE_SEARCH_LABELS),
+        '(SELECT o.order_no FROM orders o WHERE o.id = r.matched_order_id)',
+        '(SELECT ac.name FROM alipay_accounts ac WHERE ac.id = r.alipay_account_id)'
+      ]
+    },
+    query,
+    mapReceiptRow
+  );
 }
 
 export function getReceiptById(database: DatabaseSync, id: string): ReceiptRecord | null {

@@ -1,5 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  DELIVERY_STATUS_DESCRIPTORS,
+  descriptorLabels,
+  EVENT_TYPE_LABELS
+} from '@/src/lib/admin-display-formatters';
 import { createId, randomUUID } from '@/src/lib/ids';
+import {
+  enumSearchExpression,
+  queryPaginated,
+  type ListPage,
+  type ListQuery
+} from '@/src/lib/list-query';
 import { formatCentsToAmount } from '@/src/lib/money';
 import { nowIso } from '@/src/lib/time';
 import type { OrderRecord, WebhookDeliveryRecord, WebhookEventRecord } from '@/src/lib/types';
@@ -130,6 +141,56 @@ export function listDeliveries(database: DatabaseSync): WebhookDeliveryRecord[] 
     .prepare('SELECT * FROM webhook_deliveries ORDER BY created_at DESC LIMIT 200')
     .all() as any[];
   return rows.map(mapDeliveryRow);
+}
+
+const DELIVERY_STATUS_SEARCH_LABELS = descriptorLabels(DELIVERY_STATUS_DESCRIPTORS);
+
+export function searchEvents(
+  database: DatabaseSync,
+  query: ListQuery
+): ListPage<WebhookEventRecord> {
+  return queryPaginated<any, WebhookEventRecord>(
+    database,
+    {
+      selectSql: 'SELECT e.*',
+      fromSql: 'FROM events e',
+      orderBySql: 'e.created_at DESC, e.id DESC',
+      searchColumns: [
+        'e.event_id',
+        enumSearchExpression('e.type', EVENT_TYPE_LABELS),
+        'e.app_id',
+        'e.order_id',
+        '(SELECT o.order_no FROM orders o WHERE o.id = e.order_id)',
+        '(SELECT a.name FROM apps a WHERE a.id = e.app_id)'
+      ]
+    },
+    query,
+    mapEventRow
+  );
+}
+
+export function searchDeliveries(
+  database: DatabaseSync,
+  query: ListQuery
+): ListPage<WebhookDeliveryRecord> {
+  return queryPaginated<any, WebhookDeliveryRecord>(
+    database,
+    {
+      selectSql: 'SELECT d.*',
+      fromSql: 'FROM webhook_deliveries d',
+      orderBySql: 'd.created_at DESC, d.id DESC',
+      searchColumns: [
+        'd.event_id',
+        'd.url',
+        enumSearchExpression('d.status', DELIVERY_STATUS_SEARCH_LABELS),
+        'd.app_id',
+        'CAST(d.last_status_code AS TEXT)',
+        '(SELECT a.name FROM apps a WHERE a.id = d.app_id)'
+      ]
+    },
+    query,
+    mapDeliveryRow
+  );
 }
 
 export function listDeliveriesByEventIds(

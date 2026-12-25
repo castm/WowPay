@@ -511,6 +511,13 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.wopay-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .wopay-panel-link {
   display: inline-flex;
   align-items: center;
@@ -1591,6 +1598,415 @@ input[type='checkbox']:focus-visible {
 
   .wopay-modal-actions .wopay-button {
     width: 100%;
+  }
+}
+
+/* ---------- List search & pagination ---------- */
+
+.wopay-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.wopay-list-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 280px;
+  max-width: 560px;
+  margin: 0;
+}
+
+.wopay-list-search-icon {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  display: inline-flex;
+  transform: translateY(-50%);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.wopay-list-search-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wopay-list-search input.wopay-list-search-input {
+  min-height: 42px;
+  padding: 8px 76px 8px 16px;
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.wopay-list-search input.wopay-list-search-input::-webkit-search-cancel-button,
+.wopay-list-search input.wopay-list-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.wopay-list-search-clear {
+  position: absolute;
+  right: 42px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background 0.18s var(--ease-out), color 0.18s var(--ease-out);
+}
+
+.wopay-list-search-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wopay-list-search-clear:hover {
+  background: var(--orange-soft);
+  color: var(--orange-strong);
+}
+
+.wopay-list-search-clear:focus-visible {
+  outline: 2px solid var(--deep-teal);
+  outline-offset: 2px;
+}
+
+@keyframes wopay-list-search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wopay-list-search-pending {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--orange);
+  border-radius: 50%;
+  animation: wopay-list-search-spin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+.wopay-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.wopay-pagination-summary {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.wopay-pagination-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.wopay-pagination-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.wopay-pagination-size select {
+  width: auto;
+  min-height: 36px;
+  padding: 4px 30px 4px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wopay-pagination-pages {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wopay-pagination-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--cream-bright), var(--cream));
+  color: var(--deep-teal);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.18s var(--ease-out), color 0.18s var(--ease-out),
+    background 0.18s var(--ease-out);
+}
+
+.wopay-pagination-button:hover:not(:disabled) {
+  border-color: rgba(254, 106, 31, 0.5);
+  color: var(--orange-strong);
+}
+
+.wopay-pagination-button[aria-current='page'] {
+  border-color: transparent;
+  background: linear-gradient(180deg, #ff7d33, #f76014);
+  color: var(--deep-teal);
+  box-shadow: var(--shadow-accent);
+  cursor: default;
+  opacity: 1;
+}
+
+.wopay-pagination-button:disabled:not([aria-current='page']) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.wopay-pagination-button:focus-visible {
+  outline: 2px solid var(--deep-teal);
+  outline-offset: 2px;
+}
+
+.wopay-pagination-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 36px;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.wopay-pagination-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.wopay-pagination-jump label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.wopay-pagination-jump .wopay-pagination-jump-input {
+  width: 56px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wopay-pagination-jump .wopay-button-compact {
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+@media (max-width: 720px) {
+  .wopay-list-search {
+    max-width: none;
+  }
+
+  .wopay-pagination {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ---------- Right-side drawer ---------- */
+
+@keyframes wopay-drawer-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wopay-drawer-scrim-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes wopay-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes wopay-drawer-out {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.wopay-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(1, 30, 29, 0.58);
+  backdrop-filter: blur(3px);
+  animation: wopay-drawer-scrim-in 0.24s var(--ease-out) both;
+}
+
+.wopay-drawer-scrim[data-state='closing'] {
+  animation: wopay-drawer-scrim-out 0.2s var(--ease-out) both;
+}
+
+.wopay-drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100vw);
+  height: 100%;
+  border-left: 1px solid rgba(255, 250, 241, 0.5);
+  background: linear-gradient(168deg, var(--cream-bright) 0%, var(--cream) 100%);
+  box-shadow: -30px 0 72px -30px rgba(0, 0, 0, 0.55);
+  animation: wopay-drawer-in 0.32s var(--ease-out) both;
+}
+
+.wopay-drawer-scrim[data-state='closing'] .wopay-drawer {
+  animation: wopay-drawer-out 0.2s var(--ease-out) both;
+}
+
+.wopay-drawer:focus {
+  outline: none;
+}
+
+.wopay-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 24px 26px 18px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.wopay-drawer-kicker {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--orange-strong);
+}
+
+.wopay-drawer-title {
+  margin: 4px 0 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--deep-teal);
+}
+
+.wopay-drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--cream-bright), var(--cream));
+  color: var(--deep-teal);
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.18s var(--ease-out), color 0.18s var(--ease-out),
+    background 0.18s var(--ease-out);
+}
+
+.wopay-drawer-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.wopay-drawer-close:hover {
+  border-color: rgba(254, 106, 31, 0.5);
+  color: var(--orange-strong);
+}
+
+.wopay-drawer-close:focus-visible {
+  outline: 2px solid var(--deep-teal);
+  outline-offset: 2px;
+}
+
+.wopay-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 26px 28px;
+}
+
+.wopay-drawer-description {
+  margin: 0 0 20px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+
+.wopay-drawer .wopay-form {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+@media (max-width: 520px) {
+  .wopay-drawer {
+    width: 100vw;
+  }
+
+  .wopay-drawer-header {
+    padding: 18px 18px 14px;
+  }
+
+  .wopay-drawer-body {
+    padding: 16px 18px 24px;
   }
 }
 

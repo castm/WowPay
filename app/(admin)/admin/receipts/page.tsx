@@ -7,11 +7,20 @@ import {
   describeReceiptDirection,
   describeReceiptMatchState
 } from '@/src/lib/admin-display-formatters';
+import { readListQuery } from '@/src/lib/list-query';
+import type { ReceiptRecord } from '@/src/lib/types';
 import { attachReceiptToOrderManually } from '@/src/services/admin-order-action-service';
 import { getOrderById, getOrderByOrderNo } from '@/src/services/order-service';
-import { listReceipts } from '@/src/services/receipt-service';
+import { searchReceipts } from '@/src/services/receipt-service';
+import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
 
 export const dynamic = 'force-dynamic';
+
+type ReceiptsPageSearchParams = {
+  q?: string;
+  page?: string;
+  size?: string;
+};
 
 async function attachReceiptAction(formData: FormData) {
   'use server';
@@ -34,14 +43,92 @@ async function attachReceiptAction(formData: FormData) {
   redirect('/admin/receipts');
 }
 
-export default async function ReceiptsPage() {
+function buildReceiptColumns(
+  matchedOrderNoById: Map<string, string>
+): AdminListColumn<ReceiptRecord>[] {
+  return [
+    {
+      key: 'accountLogId',
+      header: 'account_log_id',
+      cellClassName: 'wopay-cell-mono',
+      render: (receipt) => receipt.accountLogId
+    },
+    {
+      key: 'direction',
+      header: '方向',
+      render: (receipt) => describeReceiptDirection(receipt.direction)
+    },
+    {
+      key: 'amount',
+      header: '金额',
+      cellClassName: 'wopay-amount',
+      render: (receipt) => formatCentsToAmount(receipt.amountCents)
+    },
+    { key: 'transDt', header: '入账时间', render: (receipt) => receipt.transDt },
+    { key: 'receiptType', header: '类型', render: (receipt) => receipt.receiptType ?? '—' },
+    {
+      key: 'matchState',
+      header: '匹配状态',
+      render: (receipt) => {
+        const matchStateBadge = describeReceiptMatchState(receipt.matchState);
+        return (
+          <span className="wopay-badge" data-tone={matchStateBadge.tone}>
+            {matchStateBadge.label}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'matchedOrder',
+      header: '匹配订单 / 人工关联',
+      render: (receipt) => {
+        const canAttachManually =
+          receipt.matchState === 'orphan' || receipt.matchState === 'ambiguous';
+        const matchedOrderNo = receipt.matchedOrderId
+          ? matchedOrderNoById.get(receipt.matchedOrderId)
+          : undefined;
+        if (matchedOrderNo) {
+          return (
+            <Link href={`/admin/orders/${matchedOrderNo}`} className="wopay-table-link">
+              {matchedOrderNo}
+            </Link>
+          );
+        }
+        if (canAttachManually) {
+          return (
+            <form action={attachReceiptAction} className="wopay-row-actions">
+              <input type="hidden" name="receiptId" value={receipt.id} />
+              <input
+                name="orderNo"
+                className="wopay-input-compact wopay-input-mono"
+                placeholder="WP..."
+                aria-label="要关联的订单号"
+              />
+              <button className="wopay-button secondary wopay-button-compact" type="submit">
+                关联
+              </button>
+            </form>
+          );
+        }
+        return <span className="wopay-muted-text">—</span>;
+      }
+    }
+  ];
+}
+
+export default async function ReceiptsPage({
+  searchParams
+}: {
+  searchParams: Promise<ReceiptsPageSearchParams>;
+}) {
+  const params = await searchParams;
   const database = getDatabase();
-  const receipts = listReceipts(database);
+  const receipts = searchReceipts(database, readListQuery(params));
   const matchedOrderNoById = new Map<string, string>();
-  for (const receipt of receipts) {
+  for (const receipt of receipts.items) {
     if (receipt.matchedOrderId && !matchedOrderNoById.has(receipt.matchedOrderId)) {
       const order = getOrderById(database, receipt.matchedOrderId);
-      if (order) matchedOrderNoById.set(order.id, order.orderNo);
+      if (order) matchedOrderNoById.set(receipt.matchedOrderId, order.orderNo);
     }
   }
   return (
@@ -53,108 +140,37 @@ export default async function ReceiptsPage() {
           从支付宝同步回来的入账记录，以及自动匹配或人工关联到订单的结果。
         </p>
       </header>
-      <section className="wopay-panel">
-        <div className="wopay-panel-header">
-          <div>
-            <h2>流水列表</h2>
-            <p className="wopay-panel-description">
-              孤立流水可以在这里输入 pending 或 expired 订单号人工关联；关联到 expired 订单会补发 order.paid。
-            </p>
-          </div>
-          <span className="wopay-panel-count">共 {receipts.length} 条流水</span>
-        </div>
-        {receipts.length === 0 ? (
-          <div className="wopay-empty">
-            <span className="wopay-empty-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 18V9" />
-                <path d="M9.5 18V5" />
-                <path d="M15 18v-6" />
-                <path d="M20.5 18V8" />
-              </svg>
-            </span>
-            <p className="wopay-empty-title">还没有到账流水</p>
-            <p className="wopay-empty-description">
-              Worker 轮询支付宝账务流水后，同步到的记录会显示在这里。
-            </p>
-          </div>
-        ) : (
-          <div className="wopay-table-scroll">
-            <table className="wopay-table wopay-table-wide">
-              <thead>
-                <tr>
-                  <th>account_log_id</th>
-                  <th>方向</th>
-                  <th>金额</th>
-                  <th>入账时间</th>
-                  <th>类型</th>
-                  <th>匹配状态</th>
-                  <th>匹配订单 / 人工关联</th>
-                </tr>
-              </thead>
-              <tbody>
-                {receipts.map((receipt) => {
-                  const matchStateBadge = describeReceiptMatchState(receipt.matchState);
-                  const canAttachManually =
-                    receipt.matchState === 'orphan' || receipt.matchState === 'ambiguous';
-                  const matchedOrderNo = receipt.matchedOrderId
-                    ? matchedOrderNoById.get(receipt.matchedOrderId)
-                    : undefined;
-                  return (
-                    <tr key={receipt.id}>
-                      <td className="wopay-cell-mono">{receipt.accountLogId}</td>
-                      <td>{describeReceiptDirection(receipt.direction)}</td>
-                      <td className="wopay-amount">{formatCentsToAmount(receipt.amountCents)}</td>
-                      <td>{receipt.transDt}</td>
-                      <td>{receipt.receiptType ?? '—'}</td>
-                      <td>
-                        <span className="wopay-badge" data-tone={matchStateBadge.tone}>
-                          {matchStateBadge.label}
-                        </span>
-                      </td>
-                      <td>
-                        {matchedOrderNo ? (
-                          <Link
-                            href={`/admin/orders/${matchedOrderNo}`}
-                            className="wopay-table-link"
-                          >
-                            {matchedOrderNo}
-                          </Link>
-                        ) : canAttachManually ? (
-                          <form action={attachReceiptAction} className="wopay-row-actions">
-                            <input type="hidden" name="receiptId" value={receipt.id} />
-                            <input
-                              name="orderNo"
-                              className="wopay-input-compact wopay-input-mono"
-                              placeholder="WP..."
-                              aria-label="要关联的订单号"
-                            />
-                            <button
-                              className="wopay-button secondary wopay-button-compact"
-                              type="submit"
-                            >
-                              关联
-                            </button>
-                          </form>
-                        ) : (
-                          <span className="wopay-muted-text">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <AdminListPanel
+        title="流水列表"
+        description="孤立流水可以在这里输入 pending 或 expired 订单号人工关联；关联到 expired 订单会补发 order.paid。"
+        countLabel={(total) => `共 ${total} 条流水`}
+        columns={buildReceiptColumns(matchedOrderNoById)}
+        list={receipts}
+        rowKey={(receipt) => receipt.id}
+        search={{
+          placeholder: '搜索流水号 / 支付宝订单号 / 商户订单号 / 备注 / 匹配状态 / 匹配订单号'
+        }}
+        pagination={{ itemUnit: '条流水' }}
+        emptyState={{
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M4 18V9" />
+              <path d="M9.5 18V5" />
+              <path d="M15 18v-6" />
+              <path d="M20.5 18V8" />
+            </svg>
+          ),
+          title: '还没有到账流水',
+          description: 'Worker 轮询支付宝账务流水后，同步到的记录会显示在这里。'
+        }}
+      />
     </>
   );
 }

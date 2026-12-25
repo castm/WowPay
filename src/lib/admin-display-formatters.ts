@@ -13,7 +13,7 @@ function describeWithFallback(
   return dictionary[value] ?? { label: value || '—', tone: fallbackTone };
 }
 
-const ORDER_STATUS_DESCRIPTORS: Record<string, BadgeDescriptor> = {
+export const ORDER_STATUS_DESCRIPTORS: Record<string, BadgeDescriptor> = {
   pending: { label: '待支付', tone: 'warning' },
   paid: { label: '已支付', tone: 'success' },
   expired: { label: '已过期', tone: 'neutral' },
@@ -25,7 +25,7 @@ export function describeOrderStatus(status: string): BadgeDescriptor {
   return describeWithFallback(status, ORDER_STATUS_DESCRIPTORS);
 }
 
-const RECEIPT_MATCH_STATE_DESCRIPTORS: Record<string, BadgeDescriptor> = {
+export const RECEIPT_MATCH_STATE_DESCRIPTORS: Record<string, BadgeDescriptor> = {
   unmatched: { label: '待匹配', tone: 'warning' },
   matched: { label: '已匹配', tone: 'success' },
   matched_manual: { label: '人工关联', tone: 'success' },
@@ -39,7 +39,7 @@ export function describeReceiptMatchState(matchState: string): BadgeDescriptor {
   return describeWithFallback(matchState, RECEIPT_MATCH_STATE_DESCRIPTORS);
 }
 
-const DELIVERY_STATUS_DESCRIPTORS: Record<string, BadgeDescriptor> = {
+export const DELIVERY_STATUS_DESCRIPTORS: Record<string, BadgeDescriptor> = {
   pending: { label: '待投递', tone: 'warning' },
   retrying: { label: '重试中', tone: 'warning' },
   success: { label: '投递成功', tone: 'success' },
@@ -50,7 +50,7 @@ export function describeDeliveryStatus(status: string): BadgeDescriptor {
   return describeWithFallback(status, DELIVERY_STATUS_DESCRIPTORS);
 }
 
-const EVENT_TYPE_LABELS: Record<string, string> = {
+export const EVENT_TYPE_LABELS: Record<string, string> = {
   'order.paid': '订单支付成功',
   'order.expired': '订单超时过期',
   'order.canceled': '订单已取消'
@@ -60,7 +60,7 @@ export function describeEventTypeLabel(eventType: string): string {
   return EVENT_TYPE_LABELS[eventType] ?? eventType;
 }
 
-const RECEIPT_DIRECTION_LABELS: Record<string, string> = {
+export const RECEIPT_DIRECTION_LABELS: Record<string, string> = {
   收入: '收入',
   支出: '支出'
 };
@@ -102,3 +102,17 @@ export function formatDateTimeForDisplay(isoTimestamp: string | null | undefined
   if (Number.isNaN(timestamp.getTime())) return isoTimestamp;
   return DATE_TIME_FORMATTER.format(timestamp);
 }
+
+/** Display labels for a badge descriptor dictionary, keyed by raw value (for search). */
+export function descriptorLabels(
+  dictionary: Record<string, BadgeDescriptor>
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(dictionary).map(([value, descriptor]) => [value, descriptor.label])
+  );
+}
+
+export const ENABLED_STATE_SEARCH_LABELS: Record<string, string> = {
+  '1': '已启用',
+  '0': '已停用'
+};

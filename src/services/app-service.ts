@@ -1,7 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createLogger } from '@/src/lib/logger';
+import { ENABLED_STATE_SEARCH_LABELS } from '@/src/lib/admin-display-formatters';
 import { createRandomHex } from '@/src/lib/ids';
 import { createId } from '@/src/lib/ids';
+import {
+  enumSearchExpression,
+  queryPaginated,
+  type ListPage,
+  type ListQuery
+} from '@/src/lib/list-query';
 import { nowIso } from '@/src/lib/time';
 import type { BusinessAppRecord } from '@/src/lib/types';
 
@@ -32,6 +39,25 @@ function mapAppRow(row: AppRow): BusinessAppRecord {
 export function listApps(database: DatabaseSync): BusinessAppRecord[] {
   const rows = database.prepare('SELECT * FROM apps ORDER BY created_at DESC').all() as unknown as AppRow[];
   return rows.map(mapAppRow);
+}
+
+export function searchApps(database: DatabaseSync, query: ListQuery): ListPage<BusinessAppRecord> {
+  return queryPaginated<AppRow, BusinessAppRecord>(
+    database,
+    {
+      selectSql: 'SELECT a.*',
+      fromSql: 'FROM apps a',
+      orderBySql: 'a.created_at DESC, a.id DESC',
+      searchColumns: [
+        'a.name',
+        'a.app_id',
+        'a.callback_url',
+        enumSearchExpression('CAST(a.enabled AS TEXT)', ENABLED_STATE_SEARCH_LABELS)
+      ]
+    },
+    query,
+    mapAppRow
+  );
 }
 
 export function getAppById(database: DatabaseSync, id: string): BusinessAppRecord | null {

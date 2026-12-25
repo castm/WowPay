@@ -1,6 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createLogger } from '@/src/lib/logger';
 import { withWopayBasePath } from '@/src/lib/base-path';
+import {
+  descriptorLabels,
+  ORDER_STATUS_DESCRIPTORS
+} from '@/src/lib/admin-display-formatters';
+import {
+  enumSearchExpression,
+  queryPaginated,
+  type ListPage,
+  type ListQuery
+} from '@/src/lib/list-query';
 import { createId, createOrderNo } from '@/src/lib/ids';
 import { parseAmountToCents } from '@/src/lib/money';
 import { runInTransaction } from '@/src/lib/sqlite-transaction';
@@ -84,6 +94,30 @@ export function listOrders(database: DatabaseSync): OrderRecord[] {
     .prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200')
     .all() as unknown as OrderRow[];
   return rows.map(mapOrderRow);
+}
+
+const ORDER_STATUS_SEARCH_LABELS = descriptorLabels(ORDER_STATUS_DESCRIPTORS);
+
+export function searchOrders(database: DatabaseSync, query: ListQuery): ListPage<OrderRecord> {
+  return queryPaginated<OrderRow, OrderRecord>(
+    database,
+    {
+      selectSql: 'SELECT o.*',
+      fromSql: 'FROM orders o LEFT JOIN apps a ON a.id = o.app_id',
+      orderBySql: 'o.created_at DESC, o.id DESC',
+      searchColumns: [
+        'o.order_no',
+        'o.out_trade_no',
+        "printf('%.2f', o.amount_cents / 100.0)",
+        enumSearchExpression('o.status', ORDER_STATUS_SEARCH_LABELS),
+        'o.app_id',
+        'a.app_id',
+        'a.name'
+      ]
+    },
+    query,
+    mapOrderRow
+  );
 }
 
 function getPendingOrderForAccount(database: DatabaseSync, accountId: string): OrderRecord | null {

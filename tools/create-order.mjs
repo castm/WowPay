@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 
 const rawBaseUrl = (process.env.WOPAY_BASE_URL || 'http://localhost:3100').replace(/\/+$/, '');
-const baseUrl = /\/wopay$/.test(rawBaseUrl) ? rawBaseUrl : `${rawBaseUrl}/wopay`;
+const basePath = (process.env.NEXT_PUBLIC_WOPAY_BASE_PATH || '').replace(/\/+$/, '');
+const baseUrl = `${rawBaseUrl}${basePath}`;
 const appId = process.env.WOPAY_APP_ID;
 const appSecret = process.env.WOPAY_APP_SECRET;
 const method = 'POST';

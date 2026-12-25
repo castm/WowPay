@@ -22,7 +22,7 @@
 #   POLL_INTERVAL_SECONDS  - optional, default 3
 #   ALIPAY_GATEWAY         - optional, default https://openapi.alipay.com/gateway.do
 #   WOPAY_LOG_LEVEL        - optional, default INFO in production
-#   NEXT_PUBLIC_WOPAY_BASE_PATH - optional, default /wopay
+#   NEXT_PUBLIC_WOPAY_BASE_PATH - optional, default /wopay (production only; local builds have no basePath)
 # =============================================================================
 name: Deploy WoPay to Aliyun
 

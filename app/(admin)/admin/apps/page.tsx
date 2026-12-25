@@ -3,11 +3,24 @@ import { redirect } from 'next/navigation';
 import { getDatabase } from '@/src/lib/db';
 import { createLogger } from '@/src/lib/logger';
 import { describeEnabledState, maskAppSecret } from '@/src/lib/admin-display-formatters';
-import { listAccounts } from '@/src/services/account-service';
-import { createApp, listApps, rotateAppSecret } from '@/src/services/app-service';
+import { readListQuery } from '@/src/lib/list-query';
+import type { BusinessAppRecord } from '@/src/lib/types';
+import { listAccountsByBusinessAppIds } from '@/src/services/account-service';
+import { createApp, rotateAppSecret, searchApps } from '@/src/services/app-service';
+import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
 import { AppSecretCell } from './app-secret-cell';
 
 export const dynamic = 'force-dynamic';
+
+type AppsPageSearchParams = {
+  created?: string;
+  updated?: string;
+  rotated?: string;
+  reveal?: string;
+  q?: string;
+  page?: string;
+  size?: string;
+};
 
 async function createAppAction(formData: FormData) {
   'use server';
@@ -30,22 +43,19 @@ async function rotateSecretAction(formData: FormData) {
   redirect(`/admin/apps?rotated=1&reveal=${encodeURIComponent(rotatedAppRecordId)}`);
 }
 
-interface AppsPageSearchParams {
-  created?: string;
-  updated?: string;
-  rotated?: string;
-  reveal?: string;
-}
-
 export default async function AppsPage({
   searchParams
 }: {
   searchParams: Promise<AppsPageSearchParams>;
 }) {
-  const { created, updated, rotated, reveal } = await searchParams;
+  const params = await searchParams;
+  const { created, updated, rotated, reveal } = params;
   const database = getDatabase();
-  const apps = listApps(database);
-  const accounts = listAccounts(database);
+  const apps = searchApps(database, readListQuery(params));
+  const accounts = listAccountsByBusinessAppIds(
+    database,
+    apps.items.map((app) => app.id)
+  );
   const boundAccountNamesByAppId = new Map<string, string[]>();
   for (const account of accounts) {
     if (!account.businessAppId) continue;
@@ -61,6 +71,91 @@ export default async function AppsPage({
         : rotated === '1'
           ? 'AppSecret 已轮换，请尽快更新你的服务端配置。'
           : null;
+  const columns: AdminListColumn<BusinessAppRecord>[] = [
+    {
+      key: 'name',
+      header: '名称',
+      render: (app) => <span className="wopay-cell-strong">{app.name}</span>
+    },
+    {
+      key: 'appId',
+      header: '业务应用 AppID',
+      cellClassName: 'wopay-cell-mono',
+      render: (app) => app.appId
+    },
+    {
+      key: 'appSecret',
+      header: 'AppSecret',
+      render: (app) => (
+        <AppSecretCell
+          appRecordId={app.id}
+          maskedSecret={maskAppSecret(app.appSecret)}
+          shouldRevealOnMount={reveal === app.id}
+        />
+      )
+    },
+    {
+      key: 'callbackUrl',
+      header: '回调 URL',
+      render: (app) =>
+        app.callbackUrl ? (
+          <span className="wopay-cell-url">{app.callbackUrl}</span>
+        ) : (
+          <span className="wopay-muted-text">未设置</span>
+        )
+    },
+    {
+      key: 'boundAccounts',
+      header: '绑定账号',
+      render: (app) => {
+        const boundAccountNames = boundAccountNamesByAppId.get(app.id) ?? [];
+        return (
+          <div className="wopay-cell-stack">
+            {boundAccountNames.length > 0 ? (
+              <span>{boundAccountNames.join('、')}</span>
+            ) : (
+              <span className="wopay-muted-text">未绑定</span>
+            )}
+            <Link className="wopay-table-link" href="/admin/accounts">
+              {boundAccountNames.length > 0 ? '管理账号' : '去绑定'}
+            </Link>
+          </div>
+        );
+      }
+    },
+    {
+      key: 'enabled',
+      header: '状态',
+      render: (app) => {
+        const enabledStateBadge = describeEnabledState(app.enabled);
+        return (
+          <span className="wopay-badge" data-tone={enabledStateBadge.tone}>
+            {enabledStateBadge.label}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'actions',
+      header: '操作',
+      render: (app) => (
+        <div className="wopay-row-actions">
+          <Link
+            className="wopay-button secondary wopay-button-compact"
+            href={`/admin/apps/${app.id}/edit`}
+          >
+            编辑
+          </Link>
+          <form action={rotateSecretAction} className="wopay-inline-form">
+            <input type="hidden" name="id" value={app.id} />
+            <button className="wopay-button secondary wopay-button-compact" type="submit">
+              轮转
+            </button>
+          </form>
+        </div>
+      )
+    }
+  ];
   return (
     <>
       <header className="wopay-page-header">
@@ -109,116 +204,35 @@ export default async function AppsPage({
           </div>
         </form>
       </section>
-      <section className="wopay-panel">
-        <div className="wopay-panel-header">
-          <div>
-            <h2>应用列表</h2>
-            <p className="wopay-panel-description">
-              AppSecret 默认脱敏展示，点「显示明文」查看或复制；泄露后可在此轮转。账号绑定请在「支付宝账号」页面选择「所属业务应用」。
-            </p>
-          </div>
-          <span className="wopay-panel-count">共 {apps.length} 个应用</span>
-        </div>
-        {apps.length === 0 ? (
-          <div className="wopay-empty">
-            <span className="wopay-empty-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
-                <path d="M9 10.5 7 12l2 1.5" />
-                <path d="m15 10.5 2 1.5-2 1.5" />
-              </svg>
-            </span>
-            <p className="wopay-empty-title">还没有注册业务应用</p>
-            <p className="wopay-empty-description">
-              先创建一个应用拿到 AppID 与 AppSecret，才能调用下单接口。
-            </p>
-          </div>
-        ) : (
-          <div className="wopay-table-scroll">
-            <table className="wopay-table wopay-table-wide wopay-table-apps">
-              <thead>
-                <tr>
-                  <th>名称</th>
-                  <th>业务应用 AppID</th>
-                  <th>AppSecret</th>
-                  <th>回调 URL</th>
-                  <th>绑定账号</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {apps.map((app) => {
-                  const enabledStateBadge = describeEnabledState(app.enabled);
-                  const boundAccountNames = boundAccountNamesByAppId.get(app.id) ?? [];
-                  return (
-                    <tr key={app.id}>
-                      <td>
-                        <span className="wopay-cell-strong">{app.name}</span>
-                      </td>
-                      <td className="wopay-cell-mono">{app.appId}</td>
-                      <td>
-                        <AppSecretCell
-                          appRecordId={app.id}
-                          maskedSecret={maskAppSecret(app.appSecret)}
-                          shouldRevealOnMount={reveal === app.id}
-                        />
-                      </td>
-                      <td>
-                        {app.callbackUrl ? (
-                          <span className="wopay-cell-url">{app.callbackUrl}</span>
-                        ) : (
-                          <span className="wopay-muted-text">未设置</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="wopay-cell-stack">
-                          {boundAccountNames.length > 0 ? (
-                            <span>{boundAccountNames.join('、')}</span>
-                          ) : (
-                            <span className="wopay-muted-text">未绑定</span>
-                          )}
-                          <Link className="wopay-table-link" href="/admin/accounts">
-                            {boundAccountNames.length > 0 ? '管理账号' : '去绑定'}
-                          </Link>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="wopay-badge" data-tone={enabledStateBadge.tone}>
-                          {enabledStateBadge.label}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="wopay-row-actions">
-                          <Link
-                            className="wopay-button secondary wopay-button-compact"
-                            href={`/admin/apps/${app.id}/edit`}
-                          >
-                            编辑
-                          </Link>
-                          <form action={rotateSecretAction} className="wopay-inline-form">
-                            <input type="hidden" name="id" value={app.id} />
-                            <button className="wopay-button secondary wopay-button-compact" type="submit">
-                              轮转
-                            </button>
-                          </form>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <AdminListPanel
+        title="应用列表"
+        description="AppSecret 默认脱敏展示，点「显示明文」查看或复制；泄露后可在此轮转。账号绑定请在「支付宝账号」页面选择「所属业务应用」。"
+        countLabel={(total) => `共 ${total} 个应用`}
+        columns={columns}
+        list={apps}
+        rowKey={(app) => app.id}
+        tableClassName="wopay-table-wide wopay-table-apps"
+        search={{ placeholder: '搜索应用名称 / 业务应用 AppID / 回调 URL / 状态' }}
+        pagination={{ itemUnit: '个应用' }}
+        emptyState={{
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
+              <path d="M9 10.5 7 12l2 1.5" />
+              <path d="m15 10.5 2 1.5-2 1.5" />
+            </svg>
+          ),
+          title: '还没有注册业务应用',
+          description: '先创建一个应用拿到 AppID 与 AppSecret，才能调用下单接口。'
+        }}
+      />
     </>
   );
 }

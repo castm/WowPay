@@ -6,10 +6,22 @@ import {
   describeEventTypeLabel,
   formatDateTimeForDisplay
 } from '@/src/lib/admin-display-formatters';
-import { listDeliveries, listEvents } from '@/src/services/event-service';
+import { readListQuery } from '@/src/lib/list-query';
+import type { WebhookDeliveryRecord, WebhookEventRecord } from '@/src/lib/types';
+import { searchDeliveries, searchEvents } from '@/src/services/event-service';
 import { redeliverWebhookManually } from '@/src/worker/notifier';
+import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
 
 export const dynamic = 'force-dynamic';
+
+type DeliveriesPageSearchParams = {
+  events_q?: string;
+  events_page?: string;
+  events_size?: string;
+  deliveries_q?: string;
+  deliveries_page?: string;
+  deliveries_size?: string;
+};
 
 async function redeliverAction(formData: FormData) {
   'use server';
@@ -20,10 +32,82 @@ async function redeliverAction(formData: FormData) {
   redirect('/admin/deliveries');
 }
 
-export default async function DeliveriesPage() {
+const EVENT_COLUMNS: AdminListColumn<WebhookEventRecord>[] = [
+  {
+    key: 'eventId',
+    header: '事件 ID',
+    cellClassName: 'wopay-cell-mono',
+    render: (event) => event.eventId
+  },
+  { key: 'type', header: '事件类型', render: (event) => describeEventTypeLabel(event.type) },
+  {
+    key: 'appId',
+    header: '业务应用',
+    cellClassName: 'wopay-cell-mono',
+    render: (event) => event.appId
+  },
+  {
+    key: 'createdAt',
+    header: '创建时间',
+    render: (event) => formatDateTimeForDisplay(event.createdAt)
+  }
+];
+
+const DELIVERY_COLUMNS: AdminListColumn<WebhookDeliveryRecord>[] = [
+  {
+    key: 'eventId',
+    header: '事件 ID',
+    cellClassName: 'wopay-cell-mono',
+    render: (delivery) => delivery.eventId
+  },
+  {
+    key: 'url',
+    header: '回调 URL',
+    cellClassName: 'wopay-cell-url',
+    render: (delivery) => delivery.url
+  },
+  {
+    key: 'status',
+    header: '投递状态',
+    render: (delivery) => {
+      const deliveryBadge = describeDeliveryStatus(delivery.status);
+      return (
+        <span className="wopay-badge" data-tone={deliveryBadge.tone}>
+          {deliveryBadge.label}
+        </span>
+      );
+    }
+  },
+  { key: 'attempts', header: '尝试次数', render: (delivery) => delivery.attempts },
+  {
+    key: 'lastStatusCode',
+    header: '最后响应码',
+    cellClassName: 'wopay-cell-mono',
+    render: (delivery) => delivery.lastStatusCode ?? '—'
+  },
+  {
+    key: 'actions',
+    header: '操作',
+    render: (delivery) => (
+      <form action={redeliverAction} className="wopay-inline-form">
+        <input type="hidden" name="id" value={delivery.id} />
+        <button className="wopay-button secondary wopay-button-compact" type="submit">
+          重新投递
+        </button>
+      </form>
+    )
+  }
+];
+
+export default async function DeliveriesPage({
+  searchParams
+}: {
+  searchParams: Promise<DeliveriesPageSearchParams>;
+}) {
+  const params = await searchParams;
   const database = getDatabase();
-  const deliveries = listDeliveries(database);
-  const events = listEvents(database);
+  const events = searchEvents(database, readListQuery(params, 'events'));
+  const deliveries = searchDeliveries(database, readListQuery(params, 'deliveries'));
   return (
     <>
       <header className="wopay-page-header">
@@ -33,130 +117,66 @@ export default async function DeliveriesPage() {
           订单支付后生成的事件，以及它们向业务应用回调地址投递的结果。
         </p>
       </header>
-      <section className="wopay-panel">
-        <div className="wopay-panel-header">
-          <div>
-            <h2>事件列表</h2>
-            <p className="wopay-panel-description">每个订单支付成功后都会生成一个 order.paid 事件。</p>
-          </div>
-          <span className="wopay-panel-count">共 {events.length} 个事件</span>
-        </div>
-        {events.length === 0 ? (
-          <div className="wopay-empty">
-            <span className="wopay-empty-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 3.5v10" />
-                <path d="m8.5 10 3.5 3.5 3.5-3.5" />
-                <path d="M4.5 16.5v2A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-2" />
-              </svg>
-            </span>
-            <p className="wopay-empty-title">还没有事件</p>
-            <p className="wopay-empty-description">
-              订单完成支付后，这里会出现 order.paid 事件记录。
-            </p>
-          </div>
-        ) : (
-          <div className="wopay-table-scroll">
-            <table className="wopay-table wopay-table-wide">
-              <thead>
-                <tr>
-                  <th>事件 ID</th>
-                  <th>事件类型</th>
-                  <th>业务应用</th>
-                  <th>创建时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event) => (
-                  <tr key={event.id}>
-                    <td className="wopay-cell-mono">{event.eventId}</td>
-                    <td>{describeEventTypeLabel(event.type)}</td>
-                    <td className="wopay-cell-mono">{event.appId}</td>
-                    <td>{formatDateTimeForDisplay(event.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="wopay-panel">
-        <div className="wopay-panel-header">
-          <div>
-            <h2>投递记录</h2>
-            <p className="wopay-panel-description">投递失败可手动重发，重发会立即重新尝试一次。</p>
-          </div>
-          <span className="wopay-panel-count">共 {deliveries.length} 条投递</span>
-        </div>
-        {deliveries.length === 0 ? (
-          <div className="wopay-empty">
-            <span className="wopay-empty-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
-              </svg>
-            </span>
-            <p className="wopay-empty-title">还没有投递记录</p>
-            <p className="wopay-empty-description">
-              事件生成后，Worker 会按业务应用的回调 URL 逐条投递。
-            </p>
-          </div>
-        ) : (
-          <div className="wopay-table-scroll">
-            <table className="wopay-table wopay-table-wide">
-              <thead>
-                <tr>
-                  <th>事件 ID</th>
-                  <th>回调 URL</th>
-                  <th>投递状态</th>
-                  <th>尝试次数</th>
-                  <th>最后响应码</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {deliveries.map((delivery) => {
-                  const deliveryBadge = describeDeliveryStatus(delivery.status);
-                  return (
-                    <tr key={delivery.id}>
-                      <td className="wopay-cell-mono">{delivery.eventId}</td>
-                      <td className="wopay-cell-url">{delivery.url}</td>
-                      <td>
-                        <span className="wopay-badge" data-tone={deliveryBadge.tone}>
-                          {deliveryBadge.label}
-                        </span>
-                      </td>
-                      <td>{delivery.attempts}</td>
-                      <td className="wopay-cell-mono">{delivery.lastStatusCode ?? '—'}</td>
-                      <td>
-                        <form action={redeliverAction} className="wopay-inline-form">
-                          <input type="hidden" name="id" value={delivery.id} />
-                          <button className="wopay-button secondary wopay-button-compact" type="submit">
-                            重新投递
-                          </button>
-                        </form>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <AdminListPanel
+        title="事件列表"
+        description="每个订单支付成功后都会生成一个 order.paid 事件。"
+        countLabel={(total) => `共 ${total} 个事件`}
+        columns={EVENT_COLUMNS}
+        list={events}
+        rowKey={(event) => event.id}
+        search={{
+          paramPrefix: 'events',
+          placeholder: '搜索事件 ID / 事件类型 / 业务应用 / 订单号'
+        }}
+        pagination={{ paramPrefix: 'events', itemUnit: '个事件' }}
+        emptyState={{
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 3.5v10" />
+              <path d="m8.5 10 3.5 3.5 3.5-3.5" />
+              <path d="M4.5 16.5v2A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-2" />
+            </svg>
+          ),
+          title: '还没有事件',
+          description: '订单完成支付后，这里会出现 order.paid 事件记录。'
+        }}
+      />
+      <AdminListPanel
+        title="投递记录"
+        description="投递失败可手动重发，重发会立即重新尝试一次。"
+        countLabel={(total) => `共 ${total} 条投递`}
+        columns={DELIVERY_COLUMNS}
+        list={deliveries}
+        rowKey={(delivery) => delivery.id}
+        search={{
+          paramPrefix: 'deliveries',
+          placeholder: '搜索事件 ID / 回调 URL / 投递状态 / 业务应用 / 响应码'
+        }}
+        pagination={{ paramPrefix: 'deliveries', itemUnit: '条投递' }}
+        emptyState={{
+          icon: (
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" />
+            </svg>
+          ),
+          title: '还没有投递记录',
+          description: '事件生成后，Worker 会按业务应用的回调 URL 逐条投递。'
+        }}
+      />
     </>
   );
 }

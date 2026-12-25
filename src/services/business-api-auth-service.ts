@@ -42,14 +42,40 @@ export function buildBusinessSignatureCanonical(
   return [method.toUpperCase(), path, timestamp, nonce, sha256Hex(rawBody)].join('\n');
 }
 
+const CANONICAL_PUBLIC_BASE_PATH = '/wopay';
+
+function addPathPrefix(prefix: string, path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  if (normalized === prefix || normalized.startsWith(`${prefix}/`)) return normalized;
+  return `${prefix}${normalized}`;
+}
+
+function removePathPrefix(prefix: string, pathname: string): string {
+  if (!prefix) return pathname;
+  if (pathname === prefix) return '/';
+  if (pathname.startsWith(`${prefix}/`)) return pathname.slice(prefix.length);
+  return pathname;
+}
+
 /**
  * Callers may sign either the public path (`/wopay/api/v1/orders`) or the
- * app-relative path (`/api/v1/orders`); Next.js strips basePath from
- * `request.url` before route handlers run, so accept both forms.
+ * app-relative path (`/api/v1/orders`). Next.js strips the build-time basePath
+ * from `request.url` before route handlers run, and local builds have no
+ * basePath at all, so accept both documented forms regardless of the build.
  */
 function candidateSignaturePaths(path: string): string[] {
-  const relativePath = stripWopayBasePath(path);
-  return Array.from(new Set([path, relativePath, withWopayBasePath(relativePath)]));
+  const relativePath = removePathPrefix(
+    CANONICAL_PUBLIC_BASE_PATH,
+    stripWopayBasePath(path)
+  );
+  return Array.from(
+    new Set([
+      path,
+      relativePath,
+      addPathPrefix(CANONICAL_PUBLIC_BASE_PATH, relativePath),
+      withWopayBasePath(relativePath)
+    ])
+  );
 }
 
 export function signBusinessRequest(appSecret: string, canonicalString: string): string {

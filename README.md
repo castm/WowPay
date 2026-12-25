@@ -4,7 +4,7 @@
 
 - 技术栈：Next.js (App Router) + TypeScript + SQLite（Node 内置 `node:sqlite`）+ 独立 Worker 进程
 - 默认端口：`3100`
-- 默认挂载子路径：`/wopay`（Next.js `basePath`，可通过 `NEXT_PUBLIC_WOPAY_BASE_PATH` 覆盖；本地访问 `http://localhost:3100/wopay`）
+- 挂载路径：本地默认根路径 `http://localhost:3100/`；生产环境通过 `NEXT_PUBLIC_WOPAY_BASE_PATH=/wopay` 在构建时启用 Next.js `basePath`，挂在 `https://<域名>/wopay`
 - 唯一匹配策略：**账号级串行（serial）**——同一支付宝账号同一时间只允许 1 笔 `pending` 订单
 - 支付窗口：默认 90 秒支付窗 + 20 秒确认窗（`lock_expires_at = created_at + 110s`）
 
@@ -177,11 +177,11 @@ sequenceDiagram
 ```bash
 pnpm install
 cp .env.example .env   # 填写环境变量
-pnpm dev               # 启动 Web：http://localhost:3100/wopay
+pnpm dev               # 启动 Web：http://localhost:3100
 pnpm worker            # 另开终端：启动轮询 / 投递 Worker
 ```
 
-访问 `http://localhost:3100/wopay` 会跳转到 `/wopay/login`，使用 `ADMIN_USERNAME` / 对应 `ADMIN_PASSWORD_HASH` 的密码登录。
+访问 `http://localhost:3100` 会跳转到 `/login`，使用 `ADMIN_USERNAME` / 对应 `ADMIN_PASSWORD_HASH` 的密码登录。（本地不要在 `.env` 里设置 `NEXT_PUBLIC_WOPAY_BASE_PATH`，否则会多出一层 `/wopay` 前缀。）
 
 ### 环境变量
 
@@ -192,8 +192,8 @@ pnpm worker            # 另开终端：启动轮询 / 投递 Worker
 | `ADMIN_USERNAME` | 管理后台用户名 | `admin` |
 | `ADMIN_PASSWORD_HASH` | 管理后台密码的 SHA-256（hex） | 空（无法登录） |
 | `POLL_INTERVAL_SECONDS` | 默认轮询间隔（秒）；后台设置可覆盖 | `3` |
-| `WOPAY_BASE_URL` | 对外访问地址（域名，不含 `/wopay`；服务端会自动拼接 basePath 生成 `qr_code_url`） | `http://localhost:3100` |
-| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 挂载子路径（构建时生效） | `/wopay` |
+| `WOPAY_BASE_URL` | 对外访问地址（域名，不含子路径；服务端会自动拼接 basePath 生成 `qr_code_url`） | `http://localhost:3100` |
+| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 挂载子路径（构建时生效）；本地留空即根路径 | 空 |
 | `ALIPAY_GATEWAY` | 支付宝网关 | `https://openapi.alipay.com/gateway.do` |
 | `LOG_LEVEL` | 日志级别：`DEBUG` / `INFO` / `WARN` / `ERROR` | `DEBUG` |
 | `LOG_DIR` | 日志文件目录；文件名为 `wopay.log` | `logs` |
@@ -214,6 +214,7 @@ node -e "console.log(require('crypto').createHash('sha256').update(process.argv[
 - **账号约束**：存在 `pending` 订单时，不能删除、停用、换绑业务应用或替换/移除收款码；删除账号带确认对话框。
 - **订单 / 流水**：订单列表展示 `pay_deadline`、`lock_expires_at`、`closed_at`；订单详情支持手动标记已支付、取消订单；到账流水页可把 `orphan` 流水人工关联到 `pending` 或 `expired` 订单。
 - **设置**：轮询间隔、支付窗口（默认 90 秒）、确认窗（默认 20 秒）、迟到流水捕获窗口（默认 120 秒）；修改只影响之后新建的订单。
+- **列表搜索与分页**：账号、业务应用、订单、流水、事件、投递记录六个列表共用 `app/(admin)/admin/_components/admin-list-panel.tsx`，服务端 SQL 分页（`LIMIT/OFFSET` + `COUNT`）。每个列表按业务语义配置可搜索列（例如订单支持订单号 / 商户订单号 / 金额 / 状态中英文 / 业务应用名；流水支持流水号 / 支付宝订单号 / 商户订单号 / 备注 / 匹配状态 / 匹配订单号），搜索词中的 `%`、`_` 按字面匹配。状态存在 URL 查询参数中（`q` / `page` / `size`，事件与投递两个面板用 `events_*` / `deliveries_*` 前缀），刷新、分享链接和浏览器前进后退都会保留；每页可选 10 / 20 / 50 / 100 条，默认 10 条；分页控件始终显示首页 / 上一页 / 页码 / 下一页 / 末页（单页时边界按钮禁用），多页时额外显示跳页输入。
 
 ## Worker 与匹配逻辑
 
@@ -265,7 +266,7 @@ GitHub Secrets（仓库 Settings → Secrets and variables → Actions）：
 | `WOPAY_BASE_URL` | 公网域名（如 `https://example.com`，不要带 `/wopay`） |
 | `WOPAY_DATABASE_PATH` | 可选，默认 `/var/www/wopay/data/wopay.db` |
 | `POLL_INTERVAL_SECONDS` / `ALIPAY_GATEWAY` / `WOPAY_LOG_LEVEL` | 可选，默认 `3` / 支付宝正式网关 / `INFO` |
-| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 可选，默认 `/wopay` |
+| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 可选；流水线写入 `.env` 时默认 `/wopay`（未配置该 Secret 也是 `/wopay`） |
 
 流水线会把 `.env` 从 Secrets 写到服务器（权限 600），`data/`、`logs/`、`.env`、`node_modules/`、`.next/` 不会被 rsync 覆盖。
 
@@ -277,7 +278,7 @@ pm2 startOrReload ecosystem.config.cjs --only wopay-web,wopay-worker --update-en
 pm2 save
 ```
 
-Nginx：域名下 `/wopay` 子路径整体反代到 `http://127.0.0.1:3100`（不改写路径，Next.js 自带 `basePath=/wopay` 会处理前缀）；`WOPAY_BASE_URL` 填公网域名（如 `https://example.com`，不要带 `/wopay`）。
+Nginx：域名下 `/wopay` 子路径整体反代到 `http://127.0.0.1:3100`（不改写路径，Next.js 按构建时的 `basePath=/wopay` 处理前缀）；`WOPAY_BASE_URL` 填公网域名（如 `https://example.com`，不要带 `/wopay`）。
 
 - 业务 API 的公开地址为 `https://example.com/wopay/api/v1/orders`；签名 `PATH` 用相对路径（`/api/v1/orders`）或公开路径（`/wopay/api/v1/orders`）均可通过校验。
 - 后台入口：`https://example.com/wopay`。
