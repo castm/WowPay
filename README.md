@@ -4,6 +4,7 @@
 
 - 技术栈：Next.js (App Router) + TypeScript + SQLite（Node 内置 `node:sqlite`）+ 独立 Worker 进程
 - 默认端口：`3100`
+- 默认挂载子路径：`/wopay`（Next.js `basePath`，可通过 `NEXT_PUBLIC_WOPAY_BASE_PATH` 覆盖；本地访问 `http://localhost:3100/wopay`）
 - 唯一匹配策略：**账号级串行（serial）**——同一支付宝账号同一时间只允许 1 笔 `pending` 订单
 - 支付窗口：默认 90 秒支付窗 + 20 秒确认窗（`lock_expires_at = created_at + 110s`）
 
@@ -168,7 +169,7 @@ sequenceDiagram
 
 ## 环境要求
 
-- Node.js ≥ 22.13（开发使用 v24.18.0；数据库使用 Node 内置 `node:sqlite`，无需安装 SQLite 或运行数据库服务）
+- Node.js ≥ 22.13（开发与服务器统一使用 **26 LTS**，已验证 v26.15.1；数据库使用 Node 内置 `node:sqlite`，无需安装 SQLite 或运行数据库服务）
 - pnpm
 
 ## 本地开发
@@ -176,11 +177,11 @@ sequenceDiagram
 ```bash
 pnpm install
 cp .env.example .env   # 填写环境变量
-pnpm dev               # 启动 Web：http://localhost:3100
+pnpm dev               # 启动 Web：http://localhost:3100/wopay
 pnpm worker            # 另开终端：启动轮询 / 投递 Worker
 ```
 
-访问 `http://localhost:3100` 会跳转到 `/login`，使用 `ADMIN_USERNAME` / 对应 `ADMIN_PASSWORD_HASH` 的密码登录。
+访问 `http://localhost:3100/wopay` 会跳转到 `/wopay/login`，使用 `ADMIN_USERNAME` / 对应 `ADMIN_PASSWORD_HASH` 的密码登录。
 
 ### 环境变量
 
@@ -191,7 +192,8 @@ pnpm worker            # 另开终端：启动轮询 / 投递 Worker
 | `ADMIN_USERNAME` | 管理后台用户名 | `admin` |
 | `ADMIN_PASSWORD_HASH` | 管理后台密码的 SHA-256（hex） | 空（无法登录） |
 | `POLL_INTERVAL_SECONDS` | 默认轮询间隔（秒）；后台设置可覆盖 | `3` |
-| `WOPAY_BASE_URL` | 对外访问地址，用于生成 `qr_code_url` | `http://localhost:3100` |
+| `WOPAY_BASE_URL` | 对外访问地址（域名，不含 `/wopay`；服务端会自动拼接 basePath 生成 `qr_code_url`） | `http://localhost:3100` |
+| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 挂载子路径（构建时生效） | `/wopay` |
 | `ALIPAY_GATEWAY` | 支付宝网关 | `https://openapi.alipay.com/gateway.do` |
 | `LOG_LEVEL` | 日志级别：`DEBUG` / `INFO` / `WARN` / `ERROR` | `DEBUG` |
 | `LOG_DIR` | 日志文件目录；文件名为 `wopay.log` | `logs` |
@@ -228,25 +230,59 @@ node -e "console.log(require('crypto').createHash('sha256').update(process.argv[
 ## 测试与校验
 
 ```bash
-pnpm test        # Vitest：8 个测试文件、59 个用例（mock 支付宝网关 / mock webhook / 日志器）
+pnpm test        # Vitest：8 个测试文件、60 个用例（mock 支付宝网关 / mock webhook / 日志器）
 pnpm typecheck   # tsc --noEmit
 pnpm build       # 生产构建
 ```
 
 完整的端到端验收步骤（获取 `bill_user_id` 与密钥、配置账号、下单扫码、验证 Webhook 验签、过期/取消/并发测试）见 [docs/测试与验证文档.md](docs/测试与验证文档.md)。
 
-## 生产部署（2C4G 单机）
+## 生产部署（2C4G 单机，与 Travel 共用服务器）
 
-1. 构建：`pnpm install --prod=false && pnpm build`
-2. 用 PM2 管理两个进程（同机共享 SQLite，WAL + busy_timeout）：
+仓库内置 GitHub Actions 流水线 [.github/workflows/deploy.yml](.github/workflows/deploy.yml) 与服务器脚本 [deploy/deploy.sh](deploy/deploy.sh)：
+
+- 服务器目录 `/var/www/wopay`，与 Travel 共用同一个 `deploy` 用户和 PM2 daemon；
+- 只 reload `wopay-web` / `wopay-worker`（`pm2 startOrReload ... --only`，绝不 `pm2 kill`）；
+- 部署脚本与 Travel 共用 `/tmp/www-deploy.lock`，避免两个仓库同时操作 PM2；
+- Node.js 统一为 26 LTS（Travel 的 `setup-server.sh` / CI 已同步）；
+- Nginx 在 Travel 的 `deploy/nginx-tpa.conf` 里新增 `location ^~ /wopay` 反代到 `127.0.0.1:3100`（不改写路径），Travel 部署时会自动同步该配置。
+
+服务器一次性准备（以 `deploy` 用户）：
 
 ```bash
-pm2 start ecosystem.config.cjs
+sudo npm install -g pnpm@11       # 安装 pnpm（WoPay 用 pnpm-lock.yaml）
+mkdir -p /var/www/wopay
+```
+
+GitHub Secrets（仓库 Settings → Secrets and variables → Actions）：
+
+| Secret | 说明 |
+| --- | --- |
+| `ALIYUN_HOST` / `ALIYUN_USER` / `ALIYUN_SSH_KEY` | 与 Travel 相同的服务器地址、deploy 用户与私钥 |
+| `ALIYUN_SSH_KNOWN_HOSTS` | `ssh-keyscan -H <host>` 的输出，用于校验主机指纹 |
+| `WOPAY_SECRET_KEY` | 32 字节密钥（AES-256-GCM 加密支付宝私钥，上线后不可更改） |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` | 管理员账号与密码 SHA-256 |
+| `WOPAY_BASE_URL` | 公网域名（如 `https://example.com`，不要带 `/wopay`） |
+| `WOPAY_DATABASE_PATH` | 可选，默认 `/var/www/wopay/data/wopay.db` |
+| `POLL_INTERVAL_SECONDS` / `ALIPAY_GATEWAY` / `WOPAY_LOG_LEVEL` | 可选，默认 `3` / 支付宝正式网关 / `INFO` |
+| `NEXT_PUBLIC_WOPAY_BASE_PATH` | 可选，默认 `/wopay` |
+
+流水线会把 `.env` 从 Secrets 写到服务器（权限 600），`data/`、`logs/`、`.env`、`node_modules/`、`.next/` 不会被 rsync 覆盖。
+
+手动部署（可选）：
+
+```bash
+pnpm install --frozen-lockfile --prod=false && pnpm build
+pm2 startOrReload ecosystem.config.cjs --only wopay-web,wopay-worker --update-env
 pm2 save
 ```
 
-3. Nginx 反向代理 3100 端口并启用 HTTPS（`WOPAY_BASE_URL` 填公网地址）。
-4. SQLite 备份：每日执行 `scripts/backup-sqlite.ps1`（或用 `sqlite3 .backup`）备份 `data/wopay.db` 到备份目录。
+Nginx：域名下 `/wopay` 子路径整体反代到 `http://127.0.0.1:3100`（不改写路径，Next.js 自带 `basePath=/wopay` 会处理前缀）；`WOPAY_BASE_URL` 填公网域名（如 `https://example.com`，不要带 `/wopay`）。
+
+- 业务 API 的公开地址为 `https://example.com/wopay/api/v1/orders`；签名 `PATH` 用相对路径（`/api/v1/orders`）或公开路径（`/wopay/api/v1/orders`）均可通过校验。
+- 后台入口：`https://example.com/wopay`。
+
+SQLite 备份：每日执行 `scripts/backup-sqlite.ps1`（Linux 用 `sqlite3 /var/www/wopay/data/wopay.db ".backup ..."` 或 Node `VACUUM INTO`）备份 `data/wopay.db` 到备份目录。
 
 ## 支付宝接入前提
 

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
+import { WOPAY_BASE_PATH } from '@/src/lib/base-path';
 import { loadConfig } from '@/src/lib/config';
 import { getDatabase } from '@/src/lib/db';
 import { loginAdmin } from '@/src/services/admin-auth-service';
@@ -16,7 +17,7 @@ async function loginAction(formData: FormData) {
   store.set('wopay_admin_session', token, {
     httpOnly: true,
     sameSite: 'lax',
-    path: '/',
+    path: WOPAY_BASE_PATH,
     maxAge: 86400
   });
   redirect('/admin');

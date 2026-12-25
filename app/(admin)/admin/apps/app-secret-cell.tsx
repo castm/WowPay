@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { withWopayBasePath } from '@/src/lib/base-path';
 
 interface AppSecretCellProps {
   appRecordId: string;
@@ -25,7 +26,7 @@ export function AppSecretCell({
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const response = await fetch(`/api/admin/apps/${encodeURIComponent(appRecordId)}/secret`, {
+      const response = await fetch(withWopayBasePath(`/api/admin/apps/${encodeURIComponent(appRecordId)}/secret`), {
         cache: 'no-store'
       });
       if (!response.ok) {

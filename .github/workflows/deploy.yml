@@ -1,0 +1,148 @@
+# =============================================================================
+# GitOps deployment pipeline for WoPay on the shared Aliyun server.
+#
+# Trigger: push to `main` (and manual dispatch).
+# Flow:
+#   1. test-and-build (CI gate): pnpm install -> test -> typecheck -> build
+#   2. deploy: SSH to the server, sync the checkout into /var/www/wopay
+#      (preserving .env, data/, logs/), write .env from GitHub Secrets, then
+#      run deploy/deploy.sh (install, build, reload wopay-web + wopay-worker,
+#      health check).
+#
+# Required GitHub Secrets:
+#   ALIYUN_HOST            - server public IP
+#   ALIYUN_USER            - deploy user (same as Travel: "deploy")
+#   ALIYUN_SSH_KEY         - private SSH key of the deploy user
+#   ALIYUN_SSH_KNOWN_HOSTS - output of `ssh-keyscan -H <ALIYUN_HOST>`
+#   WOPAY_DATABASE_PATH    - optional, default /var/www/wopay/data/wopay.db
+#   WOPAY_SECRET_KEY       - 32-byte secret key (AES-256-GCM for Alipay private keys)
+#   ADMIN_USERNAME         - admin console username
+#   ADMIN_PASSWORD_HASH    - sha256 hex of the admin password
+#   WOPAY_BASE_URL         - public origin, e.g. https://example.com (no /wopay suffix)
+#   POLL_INTERVAL_SECONDS  - optional, default 3
+#   ALIPAY_GATEWAY         - optional, default https://openapi.alipay.com/gateway.do
+#   WOPAY_LOG_LEVEL        - optional, default INFO in production
+#   NEXT_PUBLIC_WOPAY_BASE_PATH - optional, default /wopay
+# =============================================================================
+name: Deploy WoPay to Aliyun
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Shared lock with Travel is enforced on the server (/tmp/www-deploy.lock).
+concurrency:
+  group: deploy-aliyun-wopay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: /var/www/wopay
+  NODE_VERSION: '26'
+
+jobs:
+  test-and-build:
+    name: Test and Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Production build
+        run: pnpm build
+
+  deploy:
+    name: Deploy to Aliyun
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ALIYUN_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Sync checkout to server
+        env:
+          SSH_HOST: ${{ secrets.ALIYUN_HOST }}
+          SSH_USER: ${{ secrets.ALIYUN_USER }}
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "${SSH_USER}@${SSH_HOST}" \
+            "mkdir -p '${APP_DIR}'"
+          rsync -az --delete \
+            --exclude '.git/' \
+            --exclude 'node_modules/' \
+            --exclude '.next/' \
+            --exclude '.env' \
+            --exclude 'data/' \
+            --exclude 'logs/' \
+            --exclude '.superpowers-memory/' \
+            -e "ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes" \
+            ./ "${SSH_USER}@${SSH_HOST}:${APP_DIR}/"
+
+      - name: Write .env from GitHub Secrets
+        env:
+          SSH_HOST: ${{ secrets.ALIYUN_HOST }}
+          SSH_USER: ${{ secrets.ALIYUN_USER }}
+          WOPAY_DATABASE_PATH: ${{ secrets.WOPAY_DATABASE_PATH }}
+          WOPAY_SECRET_KEY: ${{ secrets.WOPAY_SECRET_KEY }}
+          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+          ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
+          WOPAY_BASE_URL: ${{ secrets.WOPAY_BASE_URL }}
+          POLL_INTERVAL_SECONDS: ${{ secrets.POLL_INTERVAL_SECONDS }}
+          ALIPAY_GATEWAY: ${{ secrets.ALIPAY_GATEWAY }}
+          WOPAY_LOG_LEVEL: ${{ secrets.WOPAY_LOG_LEVEL }}
+          NEXT_PUBLIC_WOPAY_BASE_PATH: ${{ secrets.NEXT_PUBLIC_WOPAY_BASE_PATH }}
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "${SSH_USER}@${SSH_HOST}" \
+            "umask 077 && cat > '${APP_DIR}/.env'" <<EOF
+          DATABASE_PATH=${WOPAY_DATABASE_PATH:-/var/www/wopay/data/wopay.db}
+          WOPAY_SECRET_KEY=${WOPAY_SECRET_KEY}
+          ADMIN_USERNAME=${ADMIN_USERNAME}
+          ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH}
+          POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS:-3}
+          WOPAY_BASE_URL=${WOPAY_BASE_URL}
+          ALIPAY_GATEWAY=${ALIPAY_GATEWAY:-https://openapi.alipay.com/gateway.do}
+          LOG_LEVEL=${WOPAY_LOG_LEVEL:-INFO}
+          NEXT_PUBLIC_WOPAY_BASE_PATH=${NEXT_PUBLIC_WOPAY_BASE_PATH:-/wopay}
+          EOF
+
+      - name: Deploy on server
+        env:
+          SSH_HOST: ${{ secrets.ALIYUN_HOST }}
+          SSH_USER: ${{ secrets.ALIYUN_USER }}
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "${SSH_USER}@${SSH_HOST}" \
+            "cd '${APP_DIR}' && bash deploy/deploy.sh"

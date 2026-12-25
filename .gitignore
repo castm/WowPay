@@ -35,10 +35,13 @@ public_key
 *.cer
 
 # Local tooling / agent / design folders (dot-prefixed)
-.github/
+# Keep .github/workflows deployable, ignore the rest of .github.
+.github/*
+!.github/workflows/
 .superpowers-memory/
 .idea/
 .vscode/
 docs/superpowers/
 
 .DS_Store
+dennis_chen_github_token

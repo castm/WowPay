@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
+import { withWopayBasePath } from '@/src/lib/base-path';
 import { loadConfig } from '@/src/lib/config';
 import { getDatabase } from '@/src/lib/db';
 import { createLogger } from '@/src/lib/logger';
@@ -164,7 +165,7 @@ export default async function AccountEditPage({ params, searchParams }: AccountE
           <QrCodeImageUploadField
             inputId="account-edit-qr-code-image"
             inputName="qrCodeImage"
-            existingImageUrl={account.qrCodePath ? `/api/public/qr/account/${account.id}` : null}
+            existingImageUrl={account.qrCodePath ? withWopayBasePath(`/api/public/qr/account/${account.id}`) : null}
             existingImageLabel="当前收款码"
             removeInputName="removeQrCode"
             hint="选择新图片将替换原收款码；点击「移除」并保存则清空收款码。"

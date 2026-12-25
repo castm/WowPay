@@ -19,7 +19,7 @@ METHOD\nPATH\nTIMESTAMP\nNONCE\nhex(sha256(raw_body))
 
 `signature = hex(HMAC-SHA256(appSecret, canonical))`
 
-- `PATH` 只包含路径（如 `/api/v1/orders`），不含域名和查询串。
+- `PATH` 只包含路径，不含域名和查询串。WoPay 默认挂载在 `/wopay` 子路径下：公开地址为 `https://<域名>/wopay/api/v1/orders`，签名时 `PATH` 可写相对路径 `/api/v1/orders` 或公开路径 `/wopay/api/v1/orders`（服务端两者都接受）。
 - `raw_body` 为原始请求体字符串；GET 与取消订单（空 body）时 `raw_body` 为空串，其 SHA-256 为 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`。
 
 ## 账号绑定与并发
@@ -52,7 +52,7 @@ METHOD\nPATH\nTIMESTAMP\nNONCE\nhex(sha256(raw_body))
   "status": "pending",
   "pay_deadline": "2026-12-24T10:28:21.631Z",
   "lock_expires_at": "2026-12-24T10:28:41.631Z",
-  "qr_code_url": "https://pay.example.com/api/public/qr/account/acct_xxx",
+  "qr_code_url": "https://pay.example.com/wopay/api/public/qr/account/acct_xxx",
   "paid_at": null,
   "closed_at": null
 }

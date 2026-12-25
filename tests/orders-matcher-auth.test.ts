@@ -66,7 +66,9 @@ describe('orders and matching', () => {
     );
     expect(result.created).toBe(true);
     expect(result.order.amountCents).toBe(1000);
-    expect(result.order.qrCodeUrl).toBe(`http://localhost:3100/api/public/qr/account/${account.id}`);
+    expect(result.order.qrCodeUrl).toBe(
+      `http://localhost:3100/wopay/api/public/qr/account/${account.id}`
+    );
     expect(
       new Date(result.order.payDeadline).getTime() - new Date(result.order.createdAt).getTime()
     ).toBe(90_000);

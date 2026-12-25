@@ -77,6 +77,47 @@ describe('business api auth', () => {
     if (!badSignature.ok) expect(badSignature.code).toBe('SIGN_INVALID');
   });
 
+  it('accepts signatures over the public /wopay path and the app-relative path', () => {
+    const database = setupDatabase();
+    const app = createApp(database, { name: 'demo' });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const rawBody = JSON.stringify({ out_trade_no: 'EXT1', amount: '10.00' });
+
+    const publicCanonical = buildBusinessSignatureCanonical(
+      'POST',
+      '/wopay/api/v1/orders',
+      timestamp,
+      'n-base-1',
+      rawBody
+    );
+    const publicSignature = signBusinessRequest(app.appSecret, publicCanonical);
+    // Next.js strips basePath before route handlers run, so the incoming path
+    // seen by the auth service is the app-relative one.
+    const authWithPublicSignature = authenticateBusinessRequest(database, {
+      method: 'POST',
+      path: '/api/v1/orders',
+      rawBody,
+      headers: { appId: app.appId, timestamp, nonce: 'n-base-1', signature: publicSignature }
+    });
+    expect(authWithPublicSignature.ok).toBe(true);
+
+    const relativeCanonical = buildBusinessSignatureCanonical(
+      'POST',
+      '/api/v1/orders',
+      timestamp,
+      'n-base-2',
+      rawBody
+    );
+    const relativeSignature = signBusinessRequest(app.appSecret, relativeCanonical);
+    const authWithRelativeSignature = authenticateBusinessRequest(database, {
+      method: 'POST',
+      path: '/wopay/api/v1/orders',
+      rawBody,
+      headers: { appId: app.appId, timestamp, nonce: 'n-base-2', signature: relativeSignature }
+    });
+    expect(authWithRelativeSignature.ok).toBe(true);
+  });
+
   it('rejects expired timestamp', () => {
     const database = setupDatabase();
     const app = createApp(database, { name: 'demo' });

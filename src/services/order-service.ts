@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createLogger } from '@/src/lib/logger';
+import { withWopayBasePath } from '@/src/lib/base-path';
 import { createId, createOrderNo } from '@/src/lib/ids';
 import { parseAmountToCents } from '@/src/lib/money';
 import { runInTransaction } from '@/src/lib/sqlite-transaction';
@@ -198,7 +199,7 @@ export function createOrder(
   for (const account of freeAccounts) {
     const orderNo = createOrderNo();
     const id = createId('ord');
-    const qrCodeUrl = `${publicBaseUrl}/api/public/qr/account/${account.id}`;
+    const qrCodeUrl = `${publicBaseUrl}${withWopayBasePath(`/api/public/qr/account/${account.id}`)}`;
     try {
       database
         .prepare(

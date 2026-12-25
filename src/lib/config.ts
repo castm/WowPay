@@ -1,3 +1,5 @@
+import { WOPAY_BASE_PATH } from '@/src/lib/base-path';
+
 export interface AppConfig {
   databasePath: string;
   secretKey: string;
@@ -21,6 +23,15 @@ function normalizeSecretKey(raw: string | undefined): string {
   return value.padEnd(32, '0').slice(0, 32);
 }
 
+function normalizeBaseUrl(raw: string | undefined): string {
+  let value = (raw || 'http://localhost:3100').replace(/\/+$/, '');
+  const basePath = WOPAY_BASE_PATH.replace(/\/+$/, '');
+  if (basePath && basePath !== '/' && value.endsWith(basePath)) {
+    value = value.slice(0, -basePath.length).replace(/\/+$/, '');
+  }
+  return value;
+}
+
 export function loadConfig(): AppConfig {
   return {
     databasePath: process.env.DATABASE_PATH || 'data/wopay.db',
@@ -28,7 +39,7 @@ export function loadConfig(): AppConfig {
     adminUsername: process.env.ADMIN_USERNAME || 'admin',
     adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '',
     pollIntervalSeconds: parsePositiveInteger(process.env.POLL_INTERVAL_SECONDS, 3),
-    baseUrl: (process.env.WOPAY_BASE_URL || 'http://localhost:3100').replace(/\/$/, ''),
+    baseUrl: normalizeBaseUrl(process.env.WOPAY_BASE_URL),
     alipayGateway: process.env.ALIPAY_GATEWAY || 'https://openapi.alipay.com/gateway.do'
   };
 }

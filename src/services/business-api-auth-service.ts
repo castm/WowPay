@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { sha256Hex } from '@/src/lib/crypto';
 import { hmacSha256Hex, safeEqualsHex } from '@/src/lib/ids';
 import { addSeconds, nowIso } from '@/src/lib/time';
+import { stripWopayBasePath, withWopayBasePath } from '@/src/lib/base-path';
 import { getAppByAppId } from '@/src/services/app-service';
 import type { BusinessAppRecord } from '@/src/lib/types';
 
@@ -39,6 +40,16 @@ export function buildBusinessSignatureCanonical(
   rawBody: string
 ): string {
   return [method.toUpperCase(), path, timestamp, nonce, sha256Hex(rawBody)].join('\n');
+}
+
+/**
+ * Callers may sign either the public path (`/wopay/api/v1/orders`) or the
+ * app-relative path (`/api/v1/orders`); Next.js strips basePath from
+ * `request.url` before route handlers run, so accept both forms.
+ */
+function candidateSignaturePaths(path: string): string[] {
+  const relativePath = stripWopayBasePath(path);
+  return Array.from(new Set([path, relativePath, withWopayBasePath(relativePath)]));
 }
 
 export function signBusinessRequest(appSecret: string, canonicalString: string): string {
@@ -88,15 +99,17 @@ export function authenticateBusinessRequest(
   if (existingNonce) {
     return { ok: false, code: 'NONCE_REPLAYED', status: 401 };
   }
-  const canonical = buildBusinessSignatureCanonical(
-    input.method,
-    input.path,
-    timestamp,
-    nonce,
-    input.rawBody
-  );
-  const expected = signBusinessRequest(app.appSecret, canonical);
-  if (!safeEqualsHex(expected, signature)) {
+  const signatureMatches = candidateSignaturePaths(input.path).some((candidatePath) => {
+    const canonical = buildBusinessSignatureCanonical(
+      input.method,
+      candidatePath,
+      timestamp,
+      nonce,
+      input.rawBody
+    );
+    return safeEqualsHex(signBusinessRequest(app.appSecret, canonical), signature);
+  });
+  if (!signatureMatches) {
     return { ok: false, code: 'SIGN_INVALID', status: 401 };
   }
   database

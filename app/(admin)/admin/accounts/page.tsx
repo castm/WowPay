@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { withWopayBasePath } from '@/src/lib/base-path';
 import { loadConfig } from '@/src/lib/config';
 import { getDatabase } from '@/src/lib/db';
 import { createLogger } from '@/src/lib/logger';
@@ -362,7 +363,7 @@ export default async function AccountsPage({
                         {account.qrCodePath ? (
                           <a
                             className="wopay-table-link"
-                            href={`/api/public/qr/account/${account.id}`}
+                            href={withWopayBasePath(`/api/public/qr/account/${account.id}`)}
                             target="_blank"
                             rel="noreferrer"
                           >
