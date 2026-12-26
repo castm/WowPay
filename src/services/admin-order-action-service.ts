@@ -32,6 +32,10 @@ export function attachReceiptToOrderManually(
   if (order.status !== 'pending' && order.status !== 'expired') return false;
   const paidAt = nowIso();
   const attached = runInTransaction(database, () => {
+    const currentOrder = getOrderById(database, order.id);
+    const currentReceipt = getReceiptById(database, receipt.id);
+    if (!currentOrder || !currentReceipt) return false;
+    if (currentOrder.archivedAt !== null || currentReceipt.archivedAt !== null) return false;
     const updated =
       order.status === 'pending'
         ? markOrderPaid(database, order.id, receipt.id, paidAt)

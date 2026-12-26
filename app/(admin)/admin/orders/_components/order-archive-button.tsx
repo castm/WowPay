@@ -26,11 +26,24 @@ function describeArchiveFailure(result: Extract<ArchiveOrderResult, { ok: false 
       return '该订单已归档。';
     case 'ORDER_NOT_FOUND':
       return '订单不存在或已被移除。';
+    case 'UNAUTHORIZED':
+      return '登录已失效，请重新登录后再试。';
+    case 'UNEXPECTED_ERROR':
+      return '操作失败，请稍后重试。';
   }
 }
 
 function describeRestoreFailure(result: Extract<RestoreOrderResult, { ok: false }>): string {
-  return result.reason === 'ALREADY_ACTIVE' ? '该订单当前未归档。' : '订单不存在或已被移除。';
+  switch (result.reason) {
+    case 'ALREADY_ACTIVE':
+      return '该订单当前未归档。';
+    case 'ORDER_NOT_FOUND':
+      return '订单不存在或已被移除。';
+    case 'UNAUTHORIZED':
+      return '登录已失效，请重新登录后再试。';
+    case 'UNEXPECTED_ERROR':
+      return '操作失败，请稍后重试。';
+  }
 }
 
 export function OrderArchiveButton({
@@ -93,13 +106,17 @@ export function OrderArchiveButton({
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     startTransition(async () => {
-      const result = await archiveAction(formData);
-      if (result.ok) {
-        setIsDialogOpen(false);
-        setErrorMessage(null);
-        router.refresh();
-      } else {
-        setErrorMessage(describeArchiveFailure(result));
+      try {
+        const result = await archiveAction(formData);
+        if (result.ok) {
+          setIsDialogOpen(false);
+          setErrorMessage(null);
+          router.refresh();
+        } else {
+          setErrorMessage(describeArchiveFailure(result));
+        }
+      } catch {
+        setErrorMessage('操作失败，请稍后重试。');
       }
     });
   }
@@ -109,11 +126,15 @@ export function OrderArchiveButton({
     const formData = new FormData();
     formData.set('orderNo', orderNo);
     startTransition(async () => {
-      const result = await restoreAction(formData);
-      if (result.ok) {
-        router.refresh();
-      } else {
-        setRestoreError(describeRestoreFailure(result));
+      try {
+        const result = await restoreAction(formData);
+        if (result.ok) {
+          router.refresh();
+        } else {
+          setRestoreError(describeRestoreFailure(result));
+        }
+      } catch {
+        setRestoreError('操作失败，请稍后重试。');
       }
     });
   }

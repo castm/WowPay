@@ -85,11 +85,6 @@ export default async function OrderDetailPage({
         </Link>
         <span className="wopay-kicker">订单详情</span>
         <h1 className="wopay-heading wopay-heading-mono">{order.orderNo}</h1>
-        {order.archivedAt ? (
-          <span className="wopay-badge" data-tone="neutral">
-            已归档
-          </span>
-        ) : null}
       </header>
       <div className="wopay-grid">
         <div className="wopay-card">

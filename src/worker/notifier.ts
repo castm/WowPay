@@ -183,7 +183,7 @@ export function redeliverWebhookManually(
   const now = nowIso();
   const result = database
     .prepare(
-      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL"
+      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM events e WHERE e.event_id = webhook_deliveries.event_id AND e.archived_at IS NOT NULL)"
     )
     .run(now, now, deliveryId);
   return Number(result.changes) === 1;

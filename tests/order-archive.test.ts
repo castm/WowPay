@@ -4,8 +4,7 @@ import { listDeliveries, listEvents } from '@/src/services/event-service';
 import {
   archiveOrder,
   restoreOrder,
-  type ArchiveOrderResult,
-  type RestoreOrderResult
+  type ArchiveOrderResult
 } from '@/src/services/order-archive-service';
 import { listOrders } from '@/src/services/order-service';
 import { listReceipts } from '@/src/services/receipt-service';
@@ -154,11 +153,6 @@ function expectArchiveOk(result: ArchiveOrderResult) {
   return result;
 }
 
-function expectRestoreOk(result: RestoreOrderResult) {
-  if (!result.ok) throw new Error(`expected restore to succeed, got ${result.reason}`);
-  return result;
-}
-
 describe('order archive service', () => {
   it('rejects pending orders without writing any archive timestamp', () => {
     const database = setup();
@@ -271,6 +265,56 @@ describe('order archive service', () => {
       expect(archived.archivedReceipts).toBe(0);
       expect(archivedAtOf(database, 'orders', id)).toBe(archived.archivedAt);
     }
+  });
+
+  it('allows archiving a legacy cancelled order', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_cancelled', orderNo: 'WP_CANCELLED', status: 'cancelled' });
+
+    const archived = expectArchiveOk(archiveOrder(database, 'WP_CANCELLED'));
+
+    expect(archived.archivedEvents).toBe(0);
+    expect(archivedAtOf(database, 'orders', 'ord_cancelled')).toBe(archived.archivedAt);
+  });
+
+  it('rejects archiving an order with an unknown status', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_unknown', orderNo: 'WP_UNKNOWN', status: 'mystery' });
+
+    expect(archiveOrder(database, 'WP_UNKNOWN')).toEqual({
+      ok: false,
+      reason: 'ORDER_NOT_TERMINAL'
+    });
+    expect(archivedAtOf(database, 'orders', 'ord_unknown')).toBeNull();
+  });
+
+  it('rolls back the whole archive batch when archiving events fails', () => {
+    const database = setup();
+    seedPaidOrderWithRelations(database);
+    database.exec(`
+      CREATE TRIGGER fail_event_archive
+      BEFORE UPDATE ON events
+      WHEN NEW.archived_at IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'boom');
+      END;
+    `);
+    try {
+      expect(() => archiveOrder(database, 'WP_PAID')).toThrow();
+      for (const [table, id] of [
+        ['orders', 'ord_paid'],
+        ['events', 'evt_paid_1'],
+        ['events', 'evt_paid_2'],
+        ['webhook_deliveries', 'dlv_paid_1'],
+        ['webhook_deliveries', 'dlv_paid_2'],
+        ['receipts', 'rcp_matched']
+      ] as const) {
+        expect(archivedAtOf(database, table, id)).toBeNull();
+      }
+    } finally {
+      database.exec('DROP TRIGGER IF EXISTS fail_event_archive');
+    }
+    expectArchiveOk(archiveOrder(database, 'WP_PAID'));
   });
 
   it('restores an archived batch, clears archived_at on all batch rows, and rejects a repeated restore', () => {

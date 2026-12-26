@@ -8,7 +8,9 @@ export type ArchiveOrderFailureReason =
   | 'ORDER_NOT_FOUND'
   | 'ORDER_NOT_TERMINAL'
   | 'INFLIGHT_DELIVERIES'
-  | 'ALREADY_ARCHIVED';
+  | 'ALREADY_ARCHIVED'
+  | 'UNAUTHORIZED'
+  | 'UNEXPECTED_ERROR';
 
 export type ArchiveOrderResult =
   | {
@@ -20,18 +22,27 @@ export type ArchiveOrderResult =
     }
   | { ok: false; reason: ArchiveOrderFailureReason; inflightDeliveryCount?: number };
 
-export type RestoreOrderFailureReason = 'ORDER_NOT_FOUND' | 'ALREADY_ACTIVE';
+export type RestoreOrderFailureReason =
+  | 'ORDER_NOT_FOUND'
+  | 'ALREADY_ACTIVE'
+  | 'UNAUTHORIZED'
+  | 'UNEXPECTED_ERROR';
 
 export type RestoreOrderResult =
   | { ok: true; restoredEvents: number; restoredDeliveries: number; restoredReceipts: number }
   | { ok: false; reason: RestoreOrderFailureReason };
+
+// Only terminal statuses may be archived; 'cancelled' is the legacy spelling.
+const ARCHIVABLE_ORDER_STATUSES = new Set(['paid', 'expired', 'canceled', 'cancelled']);
 
 export function archiveOrder(database: DatabaseSync, orderNo: string): ArchiveOrderResult {
   const result = runInTransaction<ArchiveOrderResult>(database, () => {
     const order = getOrderByOrderNo(database, orderNo);
     if (!order) return { ok: false, reason: 'ORDER_NOT_FOUND' };
     if (order.archivedAt !== null) return { ok: false, reason: 'ALREADY_ARCHIVED' };
-    if (order.status === 'pending') return { ok: false, reason: 'ORDER_NOT_TERMINAL' };
+    if (!ARCHIVABLE_ORDER_STATUSES.has(order.status)) {
+      return { ok: false, reason: 'ORDER_NOT_TERMINAL' };
+    }
     const inflightRow = database
       .prepare(
         `SELECT COUNT(*) AS total FROM webhook_deliveries d

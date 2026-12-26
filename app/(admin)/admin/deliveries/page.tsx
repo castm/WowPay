@@ -44,7 +44,20 @@ const EVENT_COLUMNS: AdminListColumn<WebhookEventRecord>[] = [
     cellClassName: 'wopay-cell-mono',
     render: (event) => event.eventId
   },
-  { key: 'type', header: '事件类型', render: (event) => describeEventTypeLabel(event.type) },
+  {
+    key: 'type',
+    header: '事件类型',
+    render: (event) => (
+      <span className="wopay-row-actions">
+        {describeEventTypeLabel(event.type)}
+        {event.archivedAt ? (
+          <span className="wopay-badge" data-tone="neutral">
+            已归档
+          </span>
+        ) : null}
+      </span>
+    )
+  },
   {
     key: 'appId',
     header: '业务应用',
