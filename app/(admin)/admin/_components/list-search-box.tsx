@@ -150,3 +150,46 @@ export function ClearListSearchButton({
     </button>
   );
 }
+
+interface ClearListFiltersButtonProps {
+  paramPrefix?: string;
+  filterKeys: string[];
+  label?: string;
+}
+
+export function ClearListFiltersButton({
+  paramPrefix,
+  filterKeys,
+  label = '重置筛选'
+}: ClearListFiltersButtonProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [isPending, startTransition] = useTransition();
+
+  function handleClear(): void {
+    const href = withListParams(
+      pathname,
+      new URLSearchParams(searchParams.toString()),
+      paramPrefix,
+      {
+        search: '',
+        filters: Object.fromEntries(filterKeys.map((key) => [key, '']))
+      }
+    );
+    startTransition(() => {
+      router.replace(href, { scroll: false });
+    });
+  }
+
+  return (
+    <button
+      type="button"
+      className="wopay-button secondary wopay-button-compact"
+      disabled={isPending}
+      onClick={handleClear}
+    >
+      {label}
+    </button>
+  );
+}

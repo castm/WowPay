@@ -1611,6 +1611,20 @@ input[type='checkbox']:focus-visible {
   margin-bottom: 14px;
 }
 
+.wopay-list-filter {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wopay-list-filter select {
+  width: auto;
+  min-height: 42px;
+  padding: 8px 32px 8px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .wopay-list-search {
   position: relative;
   display: flex;

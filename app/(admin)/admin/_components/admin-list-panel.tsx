@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import type { ListPage } from '@/src/lib/list-query';
+import type { ListFilterDefinition, ListPage } from '@/src/lib/list-query';
 import { ListPagination } from './list-pagination';
-import { ClearListSearchButton, ListSearchBox } from './list-search-box';
+import { ClearListFiltersButton, ClearListSearchButton, ListSearchBox } from './list-search-box';
+import { ListFilterSelect } from './list-filter-select';
 
 export interface AdminListColumn<T> {
   key: string;
@@ -30,6 +31,23 @@ export interface AdminListEmptyState {
   description: ReactNode;
 }
 
+export interface AdminListFilterConfig {
+  key: string;
+  label: string;
+  options: { value: string; label: string }[];
+  defaultValue?: string;
+}
+
+/** Strips server-only SQL from filter definitions so they can cross into client components. */
+export function toAdminListFilters(filters: ListFilterDefinition[]): AdminListFilterConfig[] {
+  return filters.map(({ key, label, options, defaultValue }) => ({
+    key,
+    label,
+    options,
+    defaultValue
+  }));
+}
+
 interface AdminListPanelProps<T> {
   title: string;
   description?: ReactNode;
@@ -41,6 +59,8 @@ interface AdminListPanelProps<T> {
   rowKey: (row: T) => string;
   tableClassName?: string;
   search?: AdminListSearchConfig;
+  /** Single-select filters rendered next to the search box. */
+  filters?: AdminListFilterConfig[];
   pagination: AdminListPaginationConfig;
   emptyState: AdminListEmptyState;
 }
@@ -69,10 +89,18 @@ export function AdminListPanel<T>({
   rowKey,
   tableClassName = 'wopay-table-wide',
   search,
+  filters,
   pagination,
   emptyState
 }: AdminListPanelProps<T>) {
+  const activeFilters = filters ?? [];
   const isSearching = list.search.length > 0;
+  const isFiltering = activeFilters.some(
+    (filter) =>
+      (list.filters[filter.key] ?? filter.defaultValue ?? '') !== (filter.defaultValue ?? '')
+  );
+  const isNarrowed = isSearching || isFiltering;
+  const toolbarParamPrefix = search?.paramPrefix ?? pagination.paramPrefix;
   return (
     <section className="wopay-panel">
       <div className="wopay-panel-header">
@@ -85,26 +113,49 @@ export function AdminListPanel<T>({
           {headerActions}
         </div>
       </div>
-      {search ? (
+      {search || activeFilters.length > 0 ? (
         <div className="wopay-list-toolbar">
-          <ListSearchBox
-            paramPrefix={search.paramPrefix}
-            value={list.search}
-            placeholder={search.placeholder}
-          />
+          {search ? (
+            <ListSearchBox
+              paramPrefix={search.paramPrefix}
+              value={list.search}
+              placeholder={search.placeholder}
+            />
+          ) : null}
+          {activeFilters.map((filter) => (
+            <ListFilterSelect
+              key={filter.key}
+              filterKey={filter.key}
+              paramPrefix={toolbarParamPrefix}
+              label={filter.label}
+              options={filter.options}
+              defaultValue={filter.defaultValue}
+              currentValue={list.filters[filter.key] ?? filter.defaultValue ?? ''}
+            />
+          ))}
         </div>
       ) : null}
       {list.total === 0 ? (
-        isSearching ? (
+        isNarrowed ? (
           <div className="wopay-empty">
             <span className="wopay-empty-icon" aria-hidden="true">
               {SEARCH_EMPTY_ICON}
             </span>
             <p className="wopay-empty-title">没有匹配的记录</p>
             <p className="wopay-empty-description">
-              没有找到与「{list.search}」匹配的结果，换个关键词试试，或清除搜索查看全部。
+              {isSearching
+                ? `没有找到与「${list.search}」匹配的结果，换个关键词试试，或清除搜索查看全部。`
+                : '当前筛选条件下没有匹配的结果，试试调整或重置筛选条件。'}
             </p>
-            <ClearListSearchButton paramPrefix={pagination.paramPrefix} />
+            <div className="wopay-row-actions">
+              {isSearching ? <ClearListSearchButton paramPrefix={toolbarParamPrefix} /> : null}
+              {isFiltering ? (
+                <ClearListFiltersButton
+                  paramPrefix={toolbarParamPrefix}
+                  filterKeys={activeFilters.map((filter) => filter.key)}
+                />
+              ) : null}
+            </div>
           </div>
         ) : (
           <div className="wopay-empty">
