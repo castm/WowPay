@@ -6,8 +6,8 @@ import { describeEnabledState, maskAppSecret } from '@/src/lib/admin-display-for
 import { readListQuery } from '@/src/lib/list-query';
 import type { BusinessAppRecord } from '@/src/lib/types';
 import { listAccountsByBusinessAppIds } from '@/src/services/account-service';
-import { createApp, rotateAppSecret, searchApps } from '@/src/services/app-service';
-import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
+import { APP_LIST_FILTERS, createApp, rotateAppSecret, searchApps } from '@/src/services/app-service';
+import { AdminListPanel, toAdminListFilters, type AdminListColumn } from '../_components/admin-list-panel';
 import { AppSecretCell } from './app-secret-cell';
 
 export const dynamic = 'force-dynamic';
@@ -51,7 +51,16 @@ export default async function AppsPage({
   const params = await searchParams;
   const { created, updated, rotated, reveal } = params;
   const database = getDatabase();
-  const apps = searchApps(database, readListQuery(params));
+  const appFilters = APP_LIST_FILTERS;
+  const apps = searchApps(
+    database,
+    readListQuery(
+      params,
+      undefined,
+      appFilters.map((filter) => filter.key)
+    ),
+    appFilters
+  );
   const accounts = listAccountsByBusinessAppIds(
     database,
     apps.items.map((app) => app.id)
@@ -213,6 +222,7 @@ export default async function AppsPage({
         rowKey={(app) => app.id}
         tableClassName="wopay-table-wide wopay-table-apps"
         search={{ placeholder: '搜索应用名称 / 业务应用 AppID / 回调 URL / 状态' }}
+        filters={toAdminListFilters(appFilters)}
         pagination={{ itemUnit: '个应用' }}
         emptyState={{
           icon: (

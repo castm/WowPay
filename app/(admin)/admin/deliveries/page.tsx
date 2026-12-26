@@ -8,9 +8,14 @@ import {
 } from '@/src/lib/admin-display-formatters';
 import { readListQuery } from '@/src/lib/list-query';
 import type { WebhookDeliveryRecord, WebhookEventRecord } from '@/src/lib/types';
-import { searchDeliveries, searchEvents } from '@/src/services/event-service';
+import {
+  DELIVERY_LIST_FILTERS,
+  EVENT_LIST_FILTERS,
+  searchDeliveries,
+  searchEvents
+} from '@/src/services/event-service';
 import { redeliverWebhookManually } from '@/src/worker/notifier';
-import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
+import { AdminListPanel, toAdminListFilters, type AdminListColumn } from '../_components/admin-list-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,8 +77,15 @@ const DELIVERY_COLUMNS: AdminListColumn<WebhookDeliveryRecord>[] = [
     render: (delivery) => {
       const deliveryBadge = describeDeliveryStatus(delivery.status);
       return (
-        <span className="wopay-badge" data-tone={deliveryBadge.tone}>
-          {deliveryBadge.label}
+        <span className="wopay-row-actions">
+          <span className="wopay-badge" data-tone={deliveryBadge.tone}>
+            {deliveryBadge.label}
+          </span>
+          {delivery.archivedAt ? (
+            <span className="wopay-badge" data-tone="neutral">
+              已归档
+            </span>
+          ) : null}
         </span>
       );
     }
@@ -88,14 +100,17 @@ const DELIVERY_COLUMNS: AdminListColumn<WebhookDeliveryRecord>[] = [
   {
     key: 'actions',
     header: '操作',
-    render: (delivery) => (
-      <form action={redeliverAction} className="wopay-inline-form">
-        <input type="hidden" name="id" value={delivery.id} />
-        <button className="wopay-button secondary wopay-button-compact" type="submit">
-          重新投递
-        </button>
-      </form>
-    )
+    render: (delivery) =>
+      delivery.archivedAt ? (
+        <span className="wopay-muted-text">—</span>
+      ) : (
+        <form action={redeliverAction} className="wopay-inline-form">
+          <input type="hidden" name="id" value={delivery.id} />
+          <button className="wopay-button secondary wopay-button-compact" type="submit">
+            重新投递
+          </button>
+        </form>
+      )
   }
 ];
 
@@ -106,8 +121,24 @@ export default async function DeliveriesPage({
 }) {
   const params = await searchParams;
   const database = getDatabase();
-  const events = searchEvents(database, readListQuery(params, 'events'));
-  const deliveries = searchDeliveries(database, readListQuery(params, 'deliveries'));
+  const events = searchEvents(
+    database,
+    readListQuery(
+      params,
+      'events',
+      EVENT_LIST_FILTERS.map((filter) => filter.key)
+    ),
+    EVENT_LIST_FILTERS
+  );
+  const deliveries = searchDeliveries(
+    database,
+    readListQuery(
+      params,
+      'deliveries',
+      DELIVERY_LIST_FILTERS.map((filter) => filter.key)
+    ),
+    DELIVERY_LIST_FILTERS
+  );
   return (
     <>
       <header className="wopay-page-header">
@@ -128,6 +159,7 @@ export default async function DeliveriesPage({
           paramPrefix: 'events',
           placeholder: '搜索事件 ID / 事件类型 / 业务应用 / 订单号'
         }}
+        filters={toAdminListFilters(EVENT_LIST_FILTERS)}
         pagination={{ paramPrefix: 'events', itemUnit: '个事件' }}
         emptyState={{
           icon: (
@@ -159,6 +191,7 @@ export default async function DeliveriesPage({
           paramPrefix: 'deliveries',
           placeholder: '搜索事件 ID / 回调 URL / 投递状态 / 业务应用 / 响应码'
         }}
+        filters={toAdminListFilters(DELIVERY_LIST_FILTERS)}
         pagination={{ paramPrefix: 'deliveries', itemUnit: '条投递' }}
         emptyState={{
           icon: (

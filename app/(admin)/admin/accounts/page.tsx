@@ -11,6 +11,7 @@ import {
 import { readListQuery } from '@/src/lib/list-query';
 import type { AlipayAccountRecord } from '@/src/lib/types';
 import {
+  ACCOUNT_LIST_FILTERS,
   countAccounts,
   deleteAccount,
   getAccountById,
@@ -22,7 +23,7 @@ import { deleteAccountQrCodeImage } from '@/src/services/account-qr-storage-serv
 import { listApps } from '@/src/services/app-service';
 import { runAlipayTestQuery } from '@/src/services/alipay-test-query-service';
 import { countPendingOrdersForAccount } from '@/src/services/order-service';
-import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
+import { AdminListPanel, toAdminListFilters, type AdminListColumn } from '../_components/admin-list-panel';
 import { AddAccountDrawer } from './add-account-drawer';
 import { DeleteAccountConfirmButton } from './delete-account-confirm-button';
 import { QrCodeImageUploadField } from './qr-code-image-upload-field';
@@ -146,7 +147,16 @@ export default async function AccountsPage({
   const { error, test, preview, created, updated, deleted } = params;
   const database = getDatabase();
   const totalAccountCount = countAccounts(database);
-  const accounts = searchAccounts(database, readListQuery(params));
+  const accountFilters = ACCOUNT_LIST_FILTERS;
+  const accounts = searchAccounts(
+    database,
+    readListQuery(
+      params,
+      undefined,
+      accountFilters.map((filter) => filter.key)
+    ),
+    accountFilters
+  );
   const apps = listApps(database);
   const appNameById = new Map(apps.map((app) => [app.id, app.name]));
   const testQueryResult = test ? describeTestQueryResult(test) : null;
@@ -409,6 +419,7 @@ export default async function AccountsPage({
         search={{
           placeholder: '搜索名称 / 支付宝 AppID / bill_user_id / open_id / 业务应用 / 状态'
         }}
+        filters={toAdminListFilters(accountFilters)}
         pagination={{ itemUnit: '个账号' }}
         emptyState={{
           icon: (

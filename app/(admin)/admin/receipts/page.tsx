@@ -11,8 +11,8 @@ import { readListQuery } from '@/src/lib/list-query';
 import type { ReceiptRecord } from '@/src/lib/types';
 import { attachReceiptToOrderManually } from '@/src/services/admin-order-action-service';
 import { getOrderById, getOrderByOrderNo } from '@/src/services/order-service';
-import { searchReceipts } from '@/src/services/receipt-service';
-import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
+import { RECEIPT_LIST_FILTERS, searchReceipts } from '@/src/services/receipt-service';
+import { AdminListPanel, toAdminListFilters, type AdminListColumn } from '../_components/admin-list-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,8 +72,15 @@ function buildReceiptColumns(
       render: (receipt) => {
         const matchStateBadge = describeReceiptMatchState(receipt.matchState);
         return (
-          <span className="wopay-badge" data-tone={matchStateBadge.tone}>
-            {matchStateBadge.label}
+          <span className="wopay-row-actions">
+            <span className="wopay-badge" data-tone={matchStateBadge.tone}>
+              {matchStateBadge.label}
+            </span>
+            {receipt.archivedAt ? (
+              <span className="wopay-badge" data-tone="neutral">
+                已归档
+              </span>
+            ) : null}
           </span>
         );
       }
@@ -83,7 +90,8 @@ function buildReceiptColumns(
       header: '匹配订单 / 人工关联',
       render: (receipt) => {
         const canAttachManually =
-          receipt.matchState === 'orphan' || receipt.matchState === 'ambiguous';
+          !receipt.archivedAt &&
+          (receipt.matchState === 'orphan' || receipt.matchState === 'ambiguous');
         const matchedOrderNo = receipt.matchedOrderId
           ? matchedOrderNoById.get(receipt.matchedOrderId)
           : undefined;
@@ -123,7 +131,16 @@ export default async function ReceiptsPage({
 }) {
   const params = await searchParams;
   const database = getDatabase();
-  const receipts = searchReceipts(database, readListQuery(params));
+  const receiptFilters = RECEIPT_LIST_FILTERS;
+  const receipts = searchReceipts(
+    database,
+    readListQuery(
+      params,
+      undefined,
+      receiptFilters.map((filter) => filter.key)
+    ),
+    receiptFilters
+  );
   const matchedOrderNoById = new Map<string, string>();
   for (const receipt of receipts.items) {
     if (receipt.matchedOrderId && !matchedOrderNoById.has(receipt.matchedOrderId)) {
@@ -150,6 +167,7 @@ export default async function ReceiptsPage({
         search={{
           placeholder: '搜索流水号 / 支付宝订单号 / 商户订单号 / 备注 / 匹配状态 / 匹配订单号'
         }}
+        filters={toAdminListFilters(receiptFilters)}
         pagination={{ itemUnit: '条流水' }}
         emptyState={{
           icon: (
