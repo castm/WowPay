@@ -43,6 +43,7 @@ export interface OrderRecord {
   matchedReceiptId: string | null;
   createdAt: string;
   updatedAt: string;
+  archivedAt: string | null;
 }
 
 export interface ReceiptRecord {
@@ -63,6 +64,7 @@ export interface ReceiptRecord {
   matchedOrderId: string | null;
   matchState: string;
   createdAt: string;
+  archivedAt: string | null;
 }
 
 export interface WebhookEventRecord {
@@ -73,6 +75,7 @@ export interface WebhookEventRecord {
   appId: string;
   payloadJson: string;
   createdAt: string;
+  archivedAt: string | null;
 }
 
 export interface WebhookDeliveryRecord {
@@ -88,4 +91,5 @@ export interface WebhookDeliveryRecord {
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+  archivedAt: string | null;
 }

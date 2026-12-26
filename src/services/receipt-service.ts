@@ -32,6 +32,7 @@ interface ReceiptRow {
   matched_order_id: string | null;
   match_state: string;
   created_at: string;
+  archived_at: string | null;
 }
 
 function mapReceiptRow(row: ReceiptRow): ReceiptRecord {
@@ -52,7 +53,8 @@ function mapReceiptRow(row: ReceiptRow): ReceiptRecord {
     rawJson: row.raw_json,
     matchedOrderId: row.matched_order_id,
     matchState: row.match_state,
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    archivedAt: row.archived_at ?? null
   };
 }
 

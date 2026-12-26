@@ -37,6 +37,7 @@ interface OrderRow {
   matched_receipt_id: string | null;
   created_at: string;
   updated_at: string;
+  archived_at: string | null;
 }
 
 function mapOrderRow(row: OrderRow): OrderRecord {
@@ -55,7 +56,8 @@ function mapOrderRow(row: OrderRow): OrderRecord {
     paidAt: row.paid_at,
     matchedReceiptId: row.matched_receipt_id,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    archivedAt: row.archived_at ?? null
   };
 }
 

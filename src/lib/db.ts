@@ -189,6 +189,16 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_created_at ON webhook_deliveries (created_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_alipay_accounts_created_at ON alipay_accounts (created_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_apps_created_at ON apps (created_at DESC, id DESC);
+  `,
+  `
+  ALTER TABLE orders ADD COLUMN archived_at TEXT;
+  ALTER TABLE receipts ADD COLUMN archived_at TEXT;
+  ALTER TABLE events ADD COLUMN archived_at TEXT;
+  ALTER TABLE webhook_deliveries ADD COLUMN archived_at TEXT;
+  CREATE INDEX IF NOT EXISTS idx_orders_archived_at ON orders (archived_at);
+  CREATE INDEX IF NOT EXISTS idx_receipts_archived_at ON receipts (archived_at);
+  CREATE INDEX IF NOT EXISTS idx_events_archived_at ON events (archived_at);
+  CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_archived_at ON webhook_deliveries (archived_at);
   `
 ];
 

@@ -27,7 +27,8 @@ function mapEventRow(row: any): WebhookEventRecord {
     orderId: row.order_id,
     appId: row.app_id,
     payloadJson: row.payload_json,
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    archivedAt: row.archived_at ?? null
   };
 }
 
@@ -44,7 +45,8 @@ function mapDeliveryRow(row: any): WebhookDeliveryRecord {
     lastResponse: row.last_response,
     lastError: row.last_error,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    archivedAt: row.archived_at ?? null
   };
 }
 
@@ -94,7 +96,8 @@ function createOrderEvent(
     orderId: order.id,
     appId: order.appId,
     payloadJson,
-    createdAt
+    createdAt,
+    archivedAt: null
   };
 }
 

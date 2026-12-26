@@ -133,6 +133,37 @@ describe('infra and libraries', () => {
     expect(runtimeColumns).toContain('last_covered_until');
   });
 
+  it('migrates schema v4 with archived_at columns and indexes on archive tables', () => {
+    const database = setup();
+    const archiveTables = ['orders', 'receipts', 'events', 'webhook_deliveries'];
+    for (const table of archiveTables) {
+      const columns = (
+        database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+      ).map((column) => column.name);
+      expect(columns).toContain('archived_at');
+    }
+    const indexNames = (
+      database
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%_archived_at'")
+        .all() as Array<{ name: string }>
+    )
+      .map((index) => index.name)
+      .sort();
+    expect(indexNames).toEqual([
+      'idx_events_archived_at',
+      'idx_orders_archived_at',
+      'idx_receipts_archived_at',
+      'idx_webhook_deliveries_archived_at'
+    ]);
+    const versions = (
+      database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
+        version: number;
+      }>
+    ).map((row) => row.version);
+    expect(versions).toEqual([1, 2, 3, 4]);
+    expect(() => migrateDatabase(database)).not.toThrow();
+  });
+
   it('detects tampered ciphertext', () => {
     const secret = '0123456789abcdef0123456789abcdef';
     const encrypted = encryptSecret('private-key', secret);
@@ -695,7 +726,8 @@ describe('notifier exhaust and manual redeliver', () => {
       paidAt: now,
       matchedReceiptId: null,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      archivedAt: null
     };
     createOrderPaidEvent(database, order, order.paidAt!);
     const failingFetch = (async () => new Response('fail', { status: 500 })) as unknown as typeof fetch;
