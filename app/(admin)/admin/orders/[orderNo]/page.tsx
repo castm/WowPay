@@ -20,6 +20,8 @@ import {
 } from '@/src/services/event-service';
 import { getOrderByOrderNo } from '@/src/services/order-service';
 import { getReceiptById } from '@/src/services/receipt-service';
+import { archiveOrderAction, restoreOrderAction } from '../archive-actions';
+import { OrderArchiveButton } from '../_components/order-archive-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,6 +85,11 @@ export default async function OrderDetailPage({
         </Link>
         <span className="wopay-kicker">订单详情</span>
         <h1 className="wopay-heading wopay-heading-mono">{order.orderNo}</h1>
+        {order.archivedAt ? (
+          <span className="wopay-badge" data-tone="neutral">
+            已归档
+          </span>
+        ) : null}
       </header>
       <div className="wopay-grid">
         <div className="wopay-card">
@@ -98,6 +105,11 @@ export default async function OrderDetailPage({
             <span className="wopay-badge" data-tone={statusBadge.tone}>
               {statusBadge.label}
             </span>
+            {order.archivedAt ? (
+              <span className="wopay-badge" data-tone="neutral">
+                已归档
+              </span>
+            ) : null}
           </div>
           <p className="wopay-card-hint">支付成功会触发 order.paid 事件</p>
         </div>
@@ -162,6 +174,10 @@ export default async function OrderDetailPage({
                 <th>支付时间</th>
                 <td>{formatDateTimeForDisplay(order.paidAt)}</td>
               </tr>
+              <tr>
+                <th>归档时间</th>
+                <td>{formatDateTimeForDisplay(order.archivedAt)}</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -179,6 +195,25 @@ export default async function OrderDetailPage({
                 取消订单
               </button>
             </form>
+          </div>
+        ) : null}
+        {order.status !== 'pending' ? (
+          <div className="wopay-action-row">
+            {order.archivedAt ? (
+              <OrderArchiveButton
+                mode="restore"
+                orderNo={order.orderNo}
+                archiveAction={archiveOrderAction}
+                restoreAction={restoreOrderAction}
+              />
+            ) : (
+              <OrderArchiveButton
+                mode="archive"
+                orderNo={order.orderNo}
+                archiveAction={archiveOrderAction}
+                restoreAction={restoreOrderAction}
+              />
+            )}
           </div>
         ) : null}
       </section>

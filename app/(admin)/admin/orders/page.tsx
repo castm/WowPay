@@ -7,8 +7,15 @@ import {
 } from '@/src/lib/admin-display-formatters';
 import { readListQuery } from '@/src/lib/list-query';
 import type { OrderRecord } from '@/src/lib/types';
-import { searchOrders } from '@/src/services/order-service';
-import { AdminListPanel, type AdminListColumn } from '../_components/admin-list-panel';
+import type { ArchiveOrderResult, RestoreOrderResult } from '@/src/services/order-archive-service';
+import { buildOrderListFilters, searchOrders } from '@/src/services/order-service';
+import {
+  AdminListPanel,
+  toAdminListFilters,
+  type AdminListColumn
+} from '../_components/admin-list-panel';
+import { archiveOrderAction, restoreOrderAction } from './archive-actions';
+import { OrderArchiveButton } from './_components/order-archive-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,61 +25,102 @@ type OrdersPageSearchParams = {
   size?: string;
 };
 
-const ORDER_COLUMNS: AdminListColumn<OrderRecord>[] = [
-  {
-    key: 'orderNo',
-    header: '订单号',
-    render: (order) => (
-      <Link href={`/admin/orders/${order.orderNo}`} className="wopay-table-link">
-        {order.orderNo}
-      </Link>
-    )
-  },
-  {
-    key: 'outTradeNo',
-    header: '商户订单号',
-    cellClassName: 'wopay-cell-mono',
-    render: (order) => order.outTradeNo
-  },
-  {
-    key: 'amount',
-    header: '金额',
-    cellClassName: 'wopay-amount',
-    render: (order) => formatCentsToAmount(order.amountCents)
-  },
-  {
-    key: 'status',
-    header: '状态',
-    render: (order) => {
-      const statusBadge = describeOrderStatus(order.status);
-      return (
-        <span className="wopay-badge" data-tone={statusBadge.tone}>
-          {statusBadge.label}
-        </span>
-      );
+function buildOrderColumns(
+  archiveAction: (formData: FormData) => Promise<ArchiveOrderResult>,
+  restoreAction: (formData: FormData) => Promise<RestoreOrderResult>
+): AdminListColumn<OrderRecord>[] {
+  return [
+    {
+      key: 'orderNo',
+      header: '订单号',
+      render: (order) => (
+        <Link href={`/admin/orders/${order.orderNo}`} className="wopay-table-link">
+          {order.orderNo}
+        </Link>
+      )
+    },
+    {
+      key: 'outTradeNo',
+      header: '商户订单号',
+      cellClassName: 'wopay-cell-mono',
+      render: (order) => order.outTradeNo
+    },
+    {
+      key: 'amount',
+      header: '金额',
+      cellClassName: 'wopay-amount',
+      render: (order) => formatCentsToAmount(order.amountCents)
+    },
+    {
+      key: 'status',
+      header: '状态',
+      render: (order) => {
+        const statusBadge = describeOrderStatus(order.status);
+        return (
+          <span className="wopay-row-actions">
+            <span className="wopay-badge" data-tone={statusBadge.tone}>
+              {statusBadge.label}
+            </span>
+            {order.archivedAt ? (
+              <span className="wopay-badge" data-tone="neutral">
+                已归档
+              </span>
+            ) : null}
+          </span>
+        );
+      }
+    },
+    {
+      key: 'payDeadline',
+      header: '支付截止',
+      render: (order) => formatDateTimeForDisplay(order.payDeadline)
+    },
+    {
+      key: 'lockExpiresAt',
+      header: '锁到期',
+      render: (order) => formatDateTimeForDisplay(order.lockExpiresAt)
+    },
+    {
+      key: 'closedAt',
+      header: '关闭时间',
+      render: (order) => formatDateTimeForDisplay(order.closedAt)
+    },
+    {
+      key: 'paidAt',
+      header: '支付时间',
+      render: (order) => formatDateTimeForDisplay(order.paidAt)
+    },
+    {
+      key: 'actions',
+      header: '操作',
+      render: (order) => {
+        if (order.archivedAt) {
+          return (
+            <OrderArchiveButton
+              mode="restore"
+              orderNo={order.orderNo}
+              compact
+              archiveAction={archiveAction}
+              restoreAction={restoreAction}
+            />
+          );
+        }
+        if (order.status !== 'pending') {
+          return (
+            <OrderArchiveButton
+              mode="archive"
+              orderNo={order.orderNo}
+              compact
+              archiveAction={archiveAction}
+              restoreAction={restoreAction}
+            />
+          );
+        }
+        return <span className="wopay-muted-text">—</span>;
+      }
     }
-  },
-  {
-    key: 'payDeadline',
-    header: '支付截止',
-    render: (order) => formatDateTimeForDisplay(order.payDeadline)
-  },
-  {
-    key: 'lockExpiresAt',
-    header: '锁到期',
-    render: (order) => formatDateTimeForDisplay(order.lockExpiresAt)
-  },
-  {
-    key: 'closedAt',
-    header: '关闭时间',
-    render: (order) => formatDateTimeForDisplay(order.closedAt)
-  },
-  {
-    key: 'paidAt',
-    header: '支付时间',
-    render: (order) => formatDateTimeForDisplay(order.paidAt)
-  }
-];
+  ];
+}
 
 export default async function OrdersPage({
   searchParams
@@ -81,7 +129,16 @@ export default async function OrdersPage({
 }) {
   const params = await searchParams;
   const database = getDatabase();
-  const orders = searchOrders(database, readListQuery(params));
+  const orderFilters = buildOrderListFilters(database);
+  const orders = searchOrders(
+    database,
+    readListQuery(
+      params,
+      undefined,
+      orderFilters.map((filter) => filter.key)
+    ),
+    orderFilters
+  );
   return (
     <>
       <header className="wopay-page-header">
@@ -93,12 +150,13 @@ export default async function OrdersPage({
       </header>
       <AdminListPanel
         title="订单列表"
-        description="点击订单号可查看详情、人工标记已支付或取消订单。"
+        description="点击订单号可查看详情、人工标记已支付或取消订单；终态订单可归档，默认从列表隐藏。"
         countLabel={(total) => `共 ${total} 笔订单`}
-        columns={ORDER_COLUMNS}
+        columns={buildOrderColumns(archiveOrderAction, restoreOrderAction)}
         list={orders}
         rowKey={(order) => order.id}
         search={{ placeholder: '搜索订单号 / 商户订单号 / 金额 / 状态 / 业务应用' }}
+        filters={toAdminListFilters(orderFilters)}
         pagination={{ itemUnit: '笔订单' }}
         emptyState={{
           icon: (
