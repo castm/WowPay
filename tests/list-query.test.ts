@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { migrateDatabase, openDatabase } from '@/src/lib/db';
 import {
+  ARCHIVED_FILTER_KEY,
+  archivedFilterDefinition,
+  buildFilterWhere,
   buildPageItems,
   buildSearchWhere,
+  effectiveFilters,
   escapeLikePattern,
   normalizeListQuery,
-  readListQuery
+  readListQuery,
+  type ListFilterDefinition
 } from '@/src/lib/list-query';
 import { searchAccounts } from '@/src/services/account-service';
 import { searchApps } from '@/src/services/app-service';
@@ -21,11 +26,19 @@ function createDatabase(): TestDatabase {
   return database;
 }
 
-function query(overrides: Partial<{ page: number; pageSize: number; search: string }> = {}) {
+function query(
+  overrides: Partial<{
+    page: number;
+    pageSize: number;
+    search: string;
+    filters: Record<string, string>;
+  }> = {}
+) {
   return normalizeListQuery({
     page: overrides.page ?? 1,
     pageSize: overrides.pageSize ?? 10,
-    search: overrides.search ?? ''
+    search: overrides.search ?? '',
+    filters: overrides.filters
   });
 }
 
@@ -216,21 +229,29 @@ function seedOrders(database: TestDatabase, count: number) {
 
 describe('list query normalization', () => {
   it('applies defaults and rejects invalid page or page size values', () => {
-    expect(normalizeListQuery({})).toEqual({ page: 1, pageSize: 10, search: '' });
+    expect(normalizeListQuery({})).toEqual({
+      page: 1,
+      pageSize: 10,
+      search: '',
+      filters: {}
+    });
     expect(normalizeListQuery({ page: '0', pageSize: '7', search: '  hello  ' })).toEqual({
       page: 1,
       pageSize: 10,
-      search: 'hello'
+      search: 'hello',
+      filters: {}
     });
     expect(normalizeListQuery({ page: 'abc', pageSize: '100' })).toEqual({
       page: 1,
       pageSize: 100,
-      search: ''
+      search: '',
+      filters: {}
     });
     expect(normalizeListQuery({ page: '3', pageSize: '50' })).toEqual({
       page: 3,
       pageSize: 50,
-      search: ''
+      search: '',
+      filters: {}
     });
   });
 
@@ -250,14 +271,21 @@ describe('list query normalization', () => {
     expect(readListQuery(searchParams, 'events')).toEqual({
       page: 2,
       pageSize: 50,
-      search: 'paid'
+      search: 'paid',
+      filters: {}
     });
     expect(readListQuery(searchParams, 'deliveries')).toEqual({
       page: 1,
       pageSize: 10,
-      search: 'failed'
+      search: 'failed',
+      filters: {}
     });
-    expect(readListQuery(searchParams)).toEqual({ page: 9, pageSize: 10, search: '' });
+    expect(readListQuery(searchParams)).toEqual({
+      page: 9,
+      pageSize: 10,
+      search: '',
+      filters: {}
+    });
   });
 
   it('escapes LIKE wildcards and builds parameterized OR conditions', () => {
@@ -266,6 +294,81 @@ describe('list query normalization', () => {
     const built = buildSearchWhere('50%', ['a.name', 'b.url']);
     expect(built.whereSql).toBe("WHERE (a.name LIKE ? ESCAPE '\\' OR b.url LIKE ? ESCAPE '\\')");
     expect(built.params).toEqual(['%50\\%%', '%50\\%%']);
+  });
+
+  it('normalizes filters by trimming and dropping empty values', () => {
+    const normalized = normalizeListQuery({
+      filters: { status: '  paid  ', app: '', archived: 'archived', unused: '   ' }
+    });
+    expect(normalized.filters).toEqual({ status: 'paid', archived: 'archived' });
+  });
+
+  it('reads only declared filter keys with the list namespace', () => {
+    const searchParams = {
+      events_f_type: 'order.paid',
+      events_f_archived: 'archived',
+      deliveries_f_status: 'abandoned',
+      f_status: 'paid',
+      events_page: '2'
+    };
+    expect(readListQuery(searchParams, 'events', ['type', 'archived'])).toEqual({
+      page: 2,
+      pageSize: 10,
+      search: '',
+      filters: { type: 'order.paid', archived: 'archived' }
+    });
+    expect(readListQuery(searchParams, 'deliveries', ['status']).filters).toEqual({
+      status: 'abandoned'
+    });
+    // Non-namespaced lists read the un-prefixed `f_<key>` params; declared keys not present are omitted.
+    expect(readListQuery(searchParams, undefined, ['status']).filters).toEqual({ status: 'paid' });
+    expect(readListQuery(searchParams, undefined, ['missing']).filters).toEqual({});
+  });
+});
+
+describe('filter evaluation', () => {
+  const statusFilter: ListFilterDefinition = {
+    key: 'status',
+    label: '状态',
+    options: [
+      { value: 'paid', label: '已支付' },
+      { value: 'expired', label: '已过期' }
+    ],
+    columnSql: 'o.status = ?'
+  };
+  const archivedFilter = archivedFilterDefinition('o.archived_at');
+
+  it('applies defaults and drops values outside the option list', () => {
+    expect(effectiveFilters(query(), [statusFilter, archivedFilter])).toEqual({
+      archived: 'active'
+    });
+    expect(
+      effectiveFilters(query({ filters: { status: 'paid', archived: 'archived' } }), [
+        statusFilter,
+        archivedFilter
+      ])
+    ).toEqual({ status: 'paid', archived: 'archived' });
+    expect(
+      effectiveFilters(query({ filters: { status: 'bogus', archived: '' } }), [
+        statusFilter,
+        archivedFilter
+      ])
+    ).toEqual({ archived: 'active' });
+  });
+
+  it('builds equality conditions only for active filters', () => {
+    expect(buildFilterWhere(query(), [statusFilter])).toEqual({ whereSql: '', params: [] });
+    expect(
+      buildFilterWhere(query({ filters: { status: 'paid', archived: 'archived' } }), [
+        statusFilter,
+        archivedFilter
+      ])
+    ).toEqual({
+      whereSql: "(o.status = ?) AND (CASE WHEN o.archived_at IS NULL THEN 'active' ELSE 'archived' END = ?)",
+      params: ['paid', 'archived']
+    });
+    expect(ARCHIVED_FILTER_KEY).toBe('archived');
+    expect(archivedFilter.defaultValue).toBe('active');
   });
 });
 

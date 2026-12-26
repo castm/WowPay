@@ -9,10 +9,25 @@ const MAX_SEARCH_LENGTH = 100;
 export type ListSearchParamValue = string | string[] | undefined;
 export type ListSearchParams = Record<string, ListSearchParamValue>;
 
+export interface ListFilterOption {
+  value: string;
+  label: string;
+}
+
+export interface ListFilterDefinition {
+  key: string;
+  label: string;
+  options: ListFilterOption[];
+  // Static, trusted SQL boolean expression with exactly one `?` placeholder.
+  columnSql: string;
+  defaultValue?: string;
+}
+
 export interface ListQuery {
   page: number;
   pageSize: ListPageSize;
   search: string;
+  filters: Record<string, string>;
 }
 
 export interface ListPage<T> {
@@ -23,12 +38,16 @@ export interface ListPage<T> {
   pageSize: ListPageSize;
   totalPages: number;
   search: string;
+  filters: Record<string, string>;
 }
 
 export type PageItem = number | 'ellipsis';
 
-/** URL parameter names for one list: `q` / `page` / `size`, optionally namespaced per panel. */
-export function listParamKey(paramPrefix: string | undefined, name: 'q' | 'page' | 'size'): string {
+/** URL parameter names for one list: `q` / `page` / `size` / `f_<key>`, optionally namespaced per panel. */
+export function listParamKey(
+  paramPrefix: string | undefined,
+  name: 'q' | 'page' | 'size' | `f_${string}`
+): string {
   return paramPrefix ? `${paramPrefix}_${name}` : name;
 }
 
@@ -40,28 +59,91 @@ export function normalizeListQuery(input: {
   page?: string | number | null;
   pageSize?: string | number | null;
   search?: string | null;
+  filters?: Record<string, string | null | undefined>;
 }): ListQuery {
   const parsedPage = Number.parseInt(String(input.page ?? ''), 10);
   const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
-  const parsedSize = Number.parseInt(String(input.pageSize ?? ''), 10);
-  const pageSize = (LIST_PAGE_SIZE_OPTIONS as readonly number[]).includes(parsedSize)
-    ? (parsedSize as ListPageSize)
+  const parsedPageSize = Number(input.pageSize);
+  const pageSize: ListPageSize = (LIST_PAGE_SIZE_OPTIONS as readonly number[]).includes(parsedPageSize)
+    ? (parsedPageSize as ListPageSize)
     : DEFAULT_LIST_PAGE_SIZE;
   const search = (input.search ?? '').trim().slice(0, MAX_SEARCH_LENGTH);
-  return { page, pageSize, search };
+  const filters: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(input.filters ?? {})) {
+    const value = (raw ?? '').trim();
+    if (value) filters[key] = value;
+  }
+  return { page, pageSize, search, filters };
 }
 
-export function readListQuery(searchParams: ListSearchParams, paramPrefix?: string): ListQuery {
+export function readListQuery(
+  searchParams: ListSearchParams,
+  paramPrefix?: string,
+  filterKeys: string[] = []
+): ListQuery {
+  const filters: Record<string, string | null | undefined> = {};
+  for (const key of filterKeys) {
+    filters[key] = firstParam(searchParams[listParamKey(paramPrefix, `f_${key}`)]);
+  }
   return normalizeListQuery({
     page: firstParam(searchParams[listParamKey(paramPrefix, 'page')]),
     pageSize: firstParam(searchParams[listParamKey(paramPrefix, 'size')]),
-    search: firstParam(searchParams[listParamKey(paramPrefix, 'q')])
+    search: firstParam(searchParams[listParamKey(paramPrefix, 'q')]),
+    filters
   });
 }
 
 /** Escapes LIKE wildcards so user input is matched literally (use with `ESCAPE '\'`). */
 export function escapeLikePattern(term: string): string {
   return term.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export function effectiveFilters(
+  query: ListQuery,
+  filterDefinitions: ListFilterDefinition[]
+): Record<string, string> {
+  const effective: Record<string, string> = {};
+  for (const definition of filterDefinitions) {
+    const allowed = new Set(definition.options.map((option) => option.value));
+    const candidate = query.filters[definition.key] ?? definition.defaultValue;
+    const value =
+      candidate !== undefined && allowed.has(candidate) ? candidate : definition.defaultValue;
+    if (value !== undefined && value !== '' && allowed.has(value)) {
+      effective[definition.key] = value;
+    }
+  }
+  return effective;
+}
+
+export function buildFilterWhere(
+  query: ListQuery,
+  filterDefinitions: ListFilterDefinition[]
+): { whereSql: string; params: string[] } {
+  const effective = effectiveFilters(query, filterDefinitions);
+  const conditions: string[] = [];
+  const params: string[] = [];
+  for (const definition of filterDefinitions) {
+    const value = effective[definition.key];
+    if (value === undefined) continue;
+    conditions.push(`(${definition.columnSql})`);
+    params.push(value);
+  }
+  return { whereSql: conditions.join(' AND '), params };
+}
+
+export const ARCHIVED_FILTER_KEY = 'archived';
+
+export function archivedFilterDefinition(columnSql: string): ListFilterDefinition {
+  return {
+    key: ARCHIVED_FILTER_KEY,
+    label: '归档状态',
+    options: [
+      { value: 'active', label: '未归档' },
+      { value: 'archived', label: '已归档' }
+    ],
+    columnSql: `CASE WHEN ${columnSql} IS NULL THEN 'active' ELSE 'archived' END = ?`,
+    defaultValue: 'active'
+  };
 }
 
 export function buildSearchWhere(
@@ -105,6 +187,7 @@ export interface PaginatedQuerySpec {
   orderBySql: string;
   /** Trusted SQL expressions searched with a single keyword (OR-ed together). */
   searchColumns: string[];
+  filters?: ListFilterDefinition[];
 }
 
 export function queryPaginated<Row, T>(
@@ -113,11 +196,17 @@ export function queryPaginated<Row, T>(
   query: ListQuery,
   mapRow: (row: Row) => T
 ): ListPage<T> {
-  const { whereSql, params } = buildSearchWhere(query.search, spec.searchColumns);
-  const countRow = database
+  const filterDefinitions = spec.filters ?? [];
+  const searchWhere = buildSearchWhere(query.search, spec.searchColumns);
+  const filterWhere = buildFilterWhere(query, filterDefinitions);
+  const whereSql = searchWhere.whereSql && filterWhere.whereSql
+    ? `${searchWhere.whereSql} AND (${filterWhere.whereSql})`
+    : searchWhere.whereSql || (filterWhere.whereSql ? `WHERE ${filterWhere.whereSql}` : '');
+  const params = [...searchWhere.params, ...filterWhere.params];
+  const totalRow = database
     .prepare(`SELECT COUNT(*) AS total ${spec.fromSql} ${whereSql}`)
     .get(...params) as { total: number } | undefined;
-  const total = Number(countRow?.total ?? 0);
+  const total = Number(totalRow?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
   const page = Math.min(Math.max(1, query.page), totalPages);
   const offset = (page - 1) * query.pageSize;
@@ -132,7 +221,8 @@ export function queryPaginated<Row, T>(
     page,
     pageSize: query.pageSize,
     totalPages,
-    search: query.search
+    search: query.search,
+    filters: effectiveFilters(query, filterDefinitions)
   };
 }
 
