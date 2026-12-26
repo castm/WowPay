@@ -12,11 +12,18 @@ import {
   readListQuery,
   type ListFilterDefinition
 } from '@/src/lib/list-query';
-import { searchAccounts } from '@/src/services/account-service';
-import { searchApps } from '@/src/services/app-service';
-import { searchDeliveries, searchEvents } from '@/src/services/event-service';
-import { searchOrders } from '@/src/services/order-service';
-import { searchReceipts } from '@/src/services/receipt-service';
+import { ACCOUNT_LIST_FILTERS, searchAccounts } from '@/src/services/account-service';
+import { APP_LIST_FILTERS, searchApps } from '@/src/services/app-service';
+import {
+  DELIVERY_LIST_FILTERS,
+  EVENT_LIST_FILTERS,
+  listDeliveries,
+  listEvents,
+  searchDeliveries,
+  searchEvents
+} from '@/src/services/event-service';
+import { buildOrderListFilters, listOrders, searchOrders } from '@/src/services/order-service';
+import { RECEIPT_LIST_FILTERS, listReceipts, searchReceipts } from '@/src/services/receipt-service';
 
 type TestDatabase = ReturnType<typeof openDatabase>;
 
@@ -646,5 +653,407 @@ describe('receipts, events, deliveries, accounts and apps search', () => {
     expect(searchApps(database, query({ search: 'app_biz_1' })).total).toBe(1);
     expect(searchApps(database, query({ search: '已启用' })).total).toBe(1);
     expect(searchApps(database, query({ search: 'secret-value-should-not-be-searchable' })).total).toBe(0);
+  });
+});
+
+describe('list filters on services', () => {
+  function seedFilters(database: TestDatabase) {
+    insertApp(database, { id: 'app_rec_1', appId: 'app_biz_1', name: 'Demo App' });
+    insertApp(database, { id: 'app_rec_2', appId: 'app_biz_2', name: 'Other App', enabled: 0 });
+    insertAccount(database, {
+      id: 'acct_1',
+      name: 'Main Account',
+      appId: '2021007134679784',
+      businessAppId: 'app_rec_1',
+      enabled: 1
+    });
+    insertAccount(database, { id: 'acct_2', name: '备用账号', appId: '2021000000000001', enabled: 0 });
+    insertOrder(database, {
+      id: 'ord_1',
+      orderNo: 'WP0001',
+      outTradeNo: 'EXT_1',
+      amountCents: 100,
+      status: 'pending',
+      appId: 'app_rec_1',
+      accountId: 'acct_1',
+      createdAt: '2026-01-01T00:00:01.000Z'
+    });
+    insertOrder(database, {
+      id: 'ord_2',
+      orderNo: 'WP0002',
+      outTradeNo: 'EXT_2',
+      amountCents: 200,
+      status: 'paid',
+      appId: 'app_rec_1',
+      accountId: 'acct_1',
+      createdAt: '2026-01-01T00:00:02.000Z'
+    });
+    insertOrder(database, {
+      id: 'ord_3',
+      orderNo: 'WP0003',
+      outTradeNo: 'EXT_3',
+      amountCents: 300,
+      status: 'expired',
+      appId: 'app_rec_2',
+      accountId: 'acct_1',
+      createdAt: '2026-01-01T00:00:03.000Z'
+    });
+    insertOrder(database, {
+      id: 'ord_4',
+      orderNo: 'WP0004',
+      outTradeNo: 'EXT_4',
+      amountCents: 400,
+      status: 'canceled',
+      appId: 'app_rec_2',
+      accountId: 'acct_1',
+      createdAt: '2026-01-01T00:00:04.000Z'
+    });
+    insertReceipt(database, {
+      id: 'rcp_1',
+      accountLogId: 'LOG_1',
+      accountId: 'acct_1',
+      matchState: 'orphan',
+      createdAt: '2026-01-01T01:00:00.000Z'
+    });
+    insertReceipt(database, {
+      id: 'rcp_2',
+      accountLogId: 'LOG_2',
+      accountId: 'acct_1',
+      matchState: 'matched',
+      matchedOrderId: 'ord_2',
+      createdAt: '2026-01-01T01:00:01.000Z'
+    });
+    insertReceipt(database, {
+      id: 'rcp_3',
+      accountLogId: 'LOG_3',
+      accountId: 'acct_2',
+      matchState: 'ignored_not_income',
+      createdAt: '2026-01-01T01:00:02.000Z'
+    });
+    insertEvent(database, {
+      id: 'evt_1',
+      eventId: 'evt-uuid-1',
+      type: 'order.paid',
+      orderId: 'ord_2',
+      appId: 'app_rec_1',
+      createdAt: '2026-01-01T02:00:00.000Z'
+    });
+    insertEvent(database, {
+      id: 'evt_2',
+      eventId: 'evt-uuid-2',
+      type: 'order.expired',
+      orderId: 'ord_3',
+      appId: 'app_rec_2',
+      createdAt: '2026-01-01T02:00:01.000Z'
+    });
+    insertDelivery(database, {
+      id: 'dlv_1',
+      eventId: 'evt-uuid-1',
+      appId: 'app_rec_1',
+      url: 'http://localhost:3000/api/orders/wopay/notify',
+      status: 'success',
+      attempts: 1,
+      lastStatusCode: 200,
+      createdAt: '2026-01-01T03:00:00.000Z'
+    });
+    insertDelivery(database, {
+      id: 'dlv_2',
+      eventId: 'evt-uuid-2',
+      appId: 'app_rec_2',
+      url: 'https://foo.test/hook',
+      status: 'abandoned',
+      attempts: 8,
+      lastStatusCode: 500,
+      createdAt: '2026-01-01T03:00:01.000Z'
+    });
+  }
+
+  it('filters orders by status, app and archive state', () => {
+    const database = createDatabase();
+    seedFilters(database);
+    database
+      .prepare('UPDATE orders SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'ord_3');
+
+    const definitions = buildOrderListFilters(database);
+    expect(definitions.map((definition) => definition.key)).toEqual(['status', 'app', 'archived']);
+    expect(definitions[0].options.map((option) => option.value)).toEqual([
+      'pending',
+      'paid',
+      'expired',
+      'canceled'
+    ]);
+    expect(definitions[0].options.find((option) => option.value === 'paid')?.label).toBe('已支付');
+    expect(
+      [...definitions[1].options].sort((a, b) => a.value.localeCompare(b.value))
+    ).toEqual([
+      { value: 'app_rec_1', label: 'Demo App' },
+      { value: 'app_rec_2', label: 'Other App' }
+    ]);
+
+    const defaultList = searchOrders(database, query(), definitions);
+    expect(defaultList.items.map((order) => order.id)).toEqual(['ord_4', 'ord_2', 'ord_1']);
+    expect(defaultList.filters).toEqual({ archived: 'active' });
+
+    expect(
+      searchOrders(database, query({ filters: { status: 'paid' } }), definitions).items.map(
+        (order) => order.id
+      )
+    ).toEqual(['ord_2']);
+    expect(
+      searchOrders(database, query({ filters: { app: 'app_rec_2' } }), definitions).items.map(
+        (order) => order.id
+      )
+    ).toEqual(['ord_4']);
+    expect(
+      searchOrders(
+        database,
+        query({ filters: { status: 'expired', archived: 'archived' } }),
+        definitions
+      ).items.map((order) => order.id)
+    ).toEqual(['ord_3']);
+    expect(
+      searchOrders(database, query({ filters: { archived: 'archived' } }), definitions).items.map(
+        (order) => order.id
+      )
+    ).toEqual(['ord_3']);
+  });
+
+  it('falls back to defaults for invalid filter values and honours options for other filters', () => {
+    const database = createDatabase();
+    seedFilters(database);
+    database
+      .prepare('UPDATE orders SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'ord_3');
+    const definitions = buildOrderListFilters(database);
+
+    const invalidArchive = searchOrders(
+      database,
+      query({ filters: { archived: 'bogus' } }),
+      definitions
+    );
+    expect(invalidArchive.filters).toEqual({ archived: 'active' });
+    expect(invalidArchive.items.map((order) => order.id)).toEqual(['ord_4', 'ord_2', 'ord_1']);
+
+    const invalidStatus = searchOrders(
+      database,
+      query({ filters: { status: 'nonexistent' } }),
+      definitions
+    );
+    expect(invalidStatus.filters).toEqual({ archived: 'active' });
+    expect(invalidStatus.items.map((order) => order.id)).toEqual(['ord_4', 'ord_2', 'ord_1']);
+
+    const invalidApp = searchOrders(
+      database,
+      query({ filters: { app: 'app_missing' } }),
+      definitions
+    );
+    expect(invalidApp.items.map((order) => order.id)).toEqual(['ord_4', 'ord_2', 'ord_1']);
+  });
+
+  it('intersects search with filters and clamps the page against the filtered total', () => {
+    const database = createDatabase();
+    seedFilters(database);
+
+    const combined = searchOrders(
+      database,
+      query({ search: 'Demo App', filters: { status: 'paid' } }),
+      buildOrderListFilters(database)
+    );
+    expect(combined.items.map((order) => order.id)).toEqual(['ord_2']);
+
+    const empty = searchOrders(
+      database,
+      query({ search: 'WP0004', filters: { status: 'paid' } }),
+      buildOrderListFilters(database)
+    );
+    expect(empty.total).toBe(0);
+    expect(empty.items).toEqual([]);
+
+    for (let index = 1; index <= 15; index += 1) {
+      insertOrder(database, {
+        id: `ord_paid_${index}`,
+        orderNo: `WPP${String(index).padStart(2, '0')}`,
+        outTradeNo: `EXTP_${index}`,
+        amountCents: 100,
+        status: 'paid',
+        appId: 'app_rec_1',
+        accountId: 'acct_1',
+        createdAt: `2026-01-03T00:00:${String(index).padStart(2, '0')}.000Z`
+      });
+    }
+    const filteredPage = searchOrders(
+      database,
+      query({ page: 9, pageSize: 10, filters: { status: 'paid' } }),
+      buildOrderListFilters(database)
+    );
+    expect(filteredPage.total).toBe(16);
+    expect(filteredPage.totalPages).toBe(2);
+    expect(filteredPage.page).toBe(2);
+    expect(filteredPage.items).toHaveLength(6);
+  });
+
+  it('filters receipts, events and deliveries with archive state', () => {
+    const database = createDatabase();
+    seedFilters(database);
+    database
+      .prepare('UPDATE receipts SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'rcp_2');
+    database
+      .prepare('UPDATE events SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'evt_2');
+    database
+      .prepare('UPDATE webhook_deliveries SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'dlv_2');
+
+    expect(RECEIPT_LIST_FILTERS.map((definition) => definition.key)).toEqual([
+      'match_state',
+      'archived'
+    ]);
+    expect(
+      searchReceipts(database, query(), RECEIPT_LIST_FILTERS).items.map((receipt) => receipt.id)
+    ).toEqual(['rcp_3', 'rcp_1']);
+    expect(
+      searchReceipts(database, query({ filters: { match_state: 'orphan' } }), RECEIPT_LIST_FILTERS)
+        .items.map((receipt) => receipt.id)
+    ).toEqual(['rcp_1']);
+    expect(
+      searchReceipts(
+        database,
+        query({ filters: { match_state: 'matched', archived: 'archived' } }),
+        RECEIPT_LIST_FILTERS
+      ).items.map((receipt) => receipt.id)
+    ).toEqual(['rcp_2']);
+
+    expect(EVENT_LIST_FILTERS.map((definition) => definition.key)).toEqual(['type', 'archived']);
+    expect(searchEvents(database, query(), EVENT_LIST_FILTERS).items.map((event) => event.id)).toEqual([
+      'evt_1'
+    ]);
+    expect(
+      searchEvents(database, query({ filters: { type: 'order.expired' } }), EVENT_LIST_FILTERS).total
+    ).toBe(0);
+    expect(
+      searchEvents(
+        database,
+        query({ filters: { type: 'order.expired', archived: 'archived' } }),
+        EVENT_LIST_FILTERS
+      ).items.map((event) => event.id)
+    ).toEqual(['evt_2']);
+
+    expect(DELIVERY_LIST_FILTERS.map((definition) => definition.key)).toEqual([
+      'status',
+      'archived'
+    ]);
+    expect(
+      searchDeliveries(database, query(), DELIVERY_LIST_FILTERS).items.map((delivery) => delivery.id)
+    ).toEqual(['dlv_1']);
+    expect(
+      searchDeliveries(database, query({ filters: { status: 'abandoned' } }), DELIVERY_LIST_FILTERS)
+        .total
+    ).toBe(0);
+    expect(
+      searchDeliveries(
+        database,
+        query({ filters: { status: 'abandoned', archived: 'archived' } }),
+        DELIVERY_LIST_FILTERS
+      ).items.map((delivery) => delivery.id)
+    ).toEqual(['dlv_2']);
+  });
+
+  it('filters accounts and apps by enabled state', () => {
+    const database = createDatabase();
+    seedFilters(database);
+
+    expect(ACCOUNT_LIST_FILTERS).toEqual([
+      {
+        key: 'enabled',
+        label: '启用状态',
+        options: [
+          { value: '1', label: '已启用' },
+          { value: '0', label: '已停用' }
+        ],
+        columnSql: 'CAST(ac.enabled AS TEXT) = ?'
+      }
+    ]);
+    expect(
+      searchAccounts(database, query({ filters: { enabled: '1' } }), ACCOUNT_LIST_FILTERS).items.map(
+        (account) => account.id
+      )
+    ).toEqual(['acct_1']);
+    expect(
+      searchAccounts(database, query({ filters: { enabled: '0' } }), ACCOUNT_LIST_FILTERS).items.map(
+        (account) => account.id
+      )
+    ).toEqual(['acct_2']);
+    expect(
+      searchAccounts(database, query({ filters: { enabled: 'yes' } }), ACCOUNT_LIST_FILTERS).items.map(
+        (account) => account.id
+      )
+    ).toEqual(['acct_2', 'acct_1']);
+
+    expect(APP_LIST_FILTERS).toEqual([
+      {
+        key: 'enabled',
+        label: '启用状态',
+        options: [
+          { value: '1', label: '已启用' },
+          { value: '0', label: '已停用' }
+        ],
+        columnSql: 'CAST(a.enabled AS TEXT) = ?'
+      }
+    ]);
+    expect(
+      searchApps(database, query({ filters: { enabled: '1' } }), APP_LIST_FILTERS).items.map(
+        (app) => app.id
+      )
+    ).toEqual(['app_rec_1']);
+    expect(
+      searchApps(database, query({ filters: { enabled: '0' } }), APP_LIST_FILTERS).items.map(
+        (app) => app.id
+      )
+    ).toEqual(['app_rec_2']);
+  });
+
+  it('hides archived rows from overview list helpers while keeping search opt-in', () => {
+    const database = createDatabase();
+    seedFilters(database);
+    database
+      .prepare('UPDATE orders SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'ord_2');
+    database
+      .prepare('UPDATE receipts SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'rcp_2');
+    database
+      .prepare('UPDATE events SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'evt_1');
+    database
+      .prepare('UPDATE webhook_deliveries SET archived_at = ? WHERE id = ?')
+      .run('2026-01-02T00:00:00.000Z', 'dlv_1');
+
+    expect(listOrders(database).map((order) => order.id)).toEqual(['ord_4', 'ord_3', 'ord_1']);
+    expect(listReceipts(database).map((receipt) => receipt.id)).toEqual(['rcp_3', 'rcp_1']);
+    expect(listEvents(database).map((event) => event.id)).toEqual(['evt_2']);
+    expect(listDeliveries(database).map((delivery) => delivery.id)).toEqual(['dlv_2']);
+
+    expect(
+      searchOrders(database, query({ filters: { archived: 'archived' } })).items.map(
+        (order) => order.id
+      )
+    ).toEqual(['ord_2']);
+    expect(
+      searchReceipts(database, query({ filters: { archived: 'archived' } })).items.map(
+        (receipt) => receipt.id
+      )
+    ).toEqual(['rcp_2']);
+    expect(
+      searchEvents(database, query({ filters: { archived: 'archived' } })).items.map(
+        (event) => event.id
+      )
+    ).toEqual(['evt_1']);
+    expect(
+      searchDeliveries(database, query({ filters: { archived: 'archived' } })).items.map(
+        (delivery) => delivery.id
+      )
+    ).toEqual(['dlv_1']);
   });
 });

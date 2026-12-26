@@ -6,6 +6,7 @@ import { createId } from '@/src/lib/ids';
 import {
   enumSearchExpression,
   queryPaginated,
+  type ListFilterDefinition,
   type ListPage,
   type ListQuery
 } from '@/src/lib/list-query';
@@ -41,7 +42,23 @@ export function listApps(database: DatabaseSync): BusinessAppRecord[] {
   return rows.map(mapAppRow);
 }
 
-export function searchApps(database: DatabaseSync, query: ListQuery): ListPage<BusinessAppRecord> {
+export const APP_LIST_FILTERS: ListFilterDefinition[] = [
+  {
+    key: 'enabled',
+    label: '启用状态',
+    options: [
+      { value: '1', label: '已启用' },
+      { value: '0', label: '已停用' }
+    ],
+    columnSql: 'CAST(a.enabled AS TEXT) = ?'
+  }
+];
+
+export function searchApps(
+  database: DatabaseSync,
+  query: ListQuery,
+  filters: ListFilterDefinition[] = APP_LIST_FILTERS
+): ListPage<BusinessAppRecord> {
   return queryPaginated<AppRow, BusinessAppRecord>(
     database,
     {
@@ -53,7 +70,8 @@ export function searchApps(database: DatabaseSync, query: ListQuery): ListPage<B
         'a.app_id',
         'a.callback_url',
         enumSearchExpression('CAST(a.enabled AS TEXT)', ENABLED_STATE_SEARCH_LABELS)
-      ]
+      ],
+      filters
     },
     query,
     mapAppRow

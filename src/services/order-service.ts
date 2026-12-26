@@ -6,8 +6,10 @@ import {
   ORDER_STATUS_DESCRIPTORS
 } from '@/src/lib/admin-display-formatters';
 import {
+  archivedFilterDefinition,
   enumSearchExpression,
   queryPaginated,
+  type ListFilterDefinition,
   type ListPage,
   type ListQuery
 } from '@/src/lib/list-query';
@@ -17,6 +19,7 @@ import { runInTransaction } from '@/src/lib/sqlite-transaction';
 import { addSeconds, nowIso } from '@/src/lib/time';
 import type { AlipayAccountRecord, OrderRecord } from '@/src/lib/types';
 import { listEnabledAccountsByBusinessAppId } from '@/src/services/account-service';
+import { listApps } from '@/src/services/app-service';
 import { createOrderCanceledEvent, createOrderExpiredEvent } from '@/src/services/event-service';
 import { getPollCoverage } from '@/src/services/poll-coverage-service';
 import { getSettings } from '@/src/services/settings-service';
@@ -93,14 +96,38 @@ export function getOrderById(database: DatabaseSync, id: string): OrderRecord | 
 
 export function listOrders(database: DatabaseSync): OrderRecord[] {
   const rows = database
-    .prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200')
+    .prepare('SELECT * FROM orders WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 200')
     .all() as unknown as OrderRow[];
   return rows.map(mapOrderRow);
 }
 
 const ORDER_STATUS_SEARCH_LABELS = descriptorLabels(ORDER_STATUS_DESCRIPTORS);
 
-export function searchOrders(database: DatabaseSync, query: ListQuery): ListPage<OrderRecord> {
+export function buildOrderListFilters(database: DatabaseSync): ListFilterDefinition[] {
+  return [
+    {
+      key: 'status',
+      label: '状态',
+      options: Object.entries(ORDER_STATUS_DESCRIPTORS)
+        .filter(([value]) => value !== 'cancelled')
+        .map(([value, descriptor]) => ({ value, label: descriptor.label })),
+      columnSql: 'o.status = ?'
+    },
+    {
+      key: 'app',
+      label: '业务应用',
+      options: listApps(database).map((app) => ({ value: app.id, label: app.name })),
+      columnSql: 'o.app_id = ?'
+    },
+    archivedFilterDefinition('o.archived_at')
+  ];
+}
+
+export function searchOrders(
+  database: DatabaseSync,
+  query: ListQuery,
+  filters: ListFilterDefinition[] = buildOrderListFilters(database)
+): ListPage<OrderRecord> {
   return queryPaginated<OrderRow, OrderRecord>(
     database,
     {
@@ -115,7 +142,8 @@ export function searchOrders(database: DatabaseSync, query: ListQuery): ListPage
         'o.app_id',
         'a.app_id',
         'a.name'
-      ]
+      ],
+      filters
     },
     query,
     mapOrderRow

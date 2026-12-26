@@ -5,8 +5,10 @@ import {
 } from '@/src/lib/admin-display-formatters';
 import { createId } from '@/src/lib/ids';
 import {
+  archivedFilterDefinition,
   enumSearchExpression,
   queryPaginated,
+  type ListFilterDefinition,
   type ListPage,
   type ListQuery
 } from '@/src/lib/list-query';
@@ -99,14 +101,31 @@ export function insertReceiptIfNew(
 
 export function listReceipts(database: DatabaseSync): ReceiptRecord[] {
   const rows = database
-    .prepare('SELECT * FROM receipts ORDER BY created_at DESC LIMIT 200')
+    .prepare('SELECT * FROM receipts WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 200')
     .all() as unknown as ReceiptRow[];
   return rows.map(mapReceiptRow);
 }
 
 const RECEIPT_MATCH_STATE_SEARCH_LABELS = descriptorLabels(RECEIPT_MATCH_STATE_DESCRIPTORS);
 
-export function searchReceipts(database: DatabaseSync, query: ListQuery): ListPage<ReceiptRecord> {
+export const RECEIPT_LIST_FILTERS: ListFilterDefinition[] = [
+  {
+    key: 'match_state',
+    label: '匹配状态',
+    options: Object.entries(RECEIPT_MATCH_STATE_DESCRIPTORS).map(([value, descriptor]) => ({
+      value,
+      label: descriptor.label
+    })),
+    columnSql: 'r.match_state = ?'
+  },
+  archivedFilterDefinition('r.archived_at')
+];
+
+export function searchReceipts(
+  database: DatabaseSync,
+  query: ListQuery,
+  filters: ListFilterDefinition[] = RECEIPT_LIST_FILTERS
+): ListPage<ReceiptRecord> {
   return queryPaginated<ReceiptRow, ReceiptRecord>(
     database,
     {
@@ -124,7 +143,8 @@ export function searchReceipts(database: DatabaseSync, query: ListQuery): ListPa
         enumSearchExpression('r.match_state', RECEIPT_MATCH_STATE_SEARCH_LABELS),
         '(SELECT o.order_no FROM orders o WHERE o.id = r.matched_order_id)',
         '(SELECT ac.name FROM alipay_accounts ac WHERE ac.id = r.alipay_account_id)'
-      ]
+      ],
+      filters
     },
     query,
     mapReceiptRow

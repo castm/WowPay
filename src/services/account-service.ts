@@ -6,6 +6,7 @@ import { createId } from '@/src/lib/ids';
 import {
   enumSearchExpression,
   queryPaginated,
+  type ListFilterDefinition,
   type ListPage,
   type ListQuery
 } from '@/src/lib/list-query';
@@ -89,9 +90,22 @@ export function listAccountsByBusinessAppIds(
   return rows.map(mapRow);
 }
 
+export const ACCOUNT_LIST_FILTERS: ListFilterDefinition[] = [
+  {
+    key: 'enabled',
+    label: '启用状态',
+    options: [
+      { value: '1', label: '已启用' },
+      { value: '0', label: '已停用' }
+    ],
+    columnSql: 'CAST(ac.enabled AS TEXT) = ?'
+  }
+];
+
 export function searchAccounts(
   database: DatabaseSync,
-  query: ListQuery
+  query: ListQuery,
+  filters: ListFilterDefinition[] = ACCOUNT_LIST_FILTERS
 ): ListPage<AlipayAccountRecord> {
   return queryPaginated<AccountRow, AlipayAccountRecord>(
     database,
@@ -107,7 +121,8 @@ export function searchAccounts(
         enumSearchExpression('CAST(ac.enabled AS TEXT)', ENABLED_STATE_SEARCH_LABELS),
         '(SELECT a.name FROM apps a WHERE a.id = ac.business_app_id)',
         '(SELECT a.app_id FROM apps a WHERE a.id = ac.business_app_id)'
-      ]
+      ],
+      filters
     },
     query,
     mapRow

@@ -6,8 +6,10 @@ import {
 } from '@/src/lib/admin-display-formatters';
 import { createId, randomUUID } from '@/src/lib/ids';
 import {
+  archivedFilterDefinition,
   enumSearchExpression,
   queryPaginated,
+  type ListFilterDefinition,
   type ListPage,
   type ListQuery
 } from '@/src/lib/list-query';
@@ -127,7 +129,7 @@ export function createOrderCanceledEvent(
 
 export function listEvents(database: DatabaseSync): WebhookEventRecord[] {
   const rows = database
-    .prepare('SELECT * FROM events ORDER BY created_at DESC LIMIT 200')
+    .prepare('SELECT * FROM events WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 200')
     .all() as any[];
   return rows.map(mapEventRow);
 }
@@ -141,16 +143,42 @@ export function listEventsByOrderId(database: DatabaseSync, orderId: string): We
 
 export function listDeliveries(database: DatabaseSync): WebhookDeliveryRecord[] {
   const rows = database
-    .prepare('SELECT * FROM webhook_deliveries ORDER BY created_at DESC LIMIT 200')
+    .prepare(
+      'SELECT * FROM webhook_deliveries WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 200'
+    )
     .all() as any[];
   return rows.map(mapDeliveryRow);
 }
 
 const DELIVERY_STATUS_SEARCH_LABELS = descriptorLabels(DELIVERY_STATUS_DESCRIPTORS);
 
+export const EVENT_LIST_FILTERS: ListFilterDefinition[] = [
+  {
+    key: 'type',
+    label: '事件类型',
+    options: Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => ({ value, label })),
+    columnSql: 'e.type = ?'
+  },
+  archivedFilterDefinition('e.archived_at')
+];
+
+export const DELIVERY_LIST_FILTERS: ListFilterDefinition[] = [
+  {
+    key: 'status',
+    label: '投递状态',
+    options: Object.entries(DELIVERY_STATUS_DESCRIPTORS).map(([value, descriptor]) => ({
+      value,
+      label: descriptor.label
+    })),
+    columnSql: 'd.status = ?'
+  },
+  archivedFilterDefinition('d.archived_at')
+];
+
 export function searchEvents(
   database: DatabaseSync,
-  query: ListQuery
+  query: ListQuery,
+  filters: ListFilterDefinition[] = EVENT_LIST_FILTERS
 ): ListPage<WebhookEventRecord> {
   return queryPaginated<any, WebhookEventRecord>(
     database,
@@ -165,7 +193,8 @@ export function searchEvents(
         'e.order_id',
         '(SELECT o.order_no FROM orders o WHERE o.id = e.order_id)',
         '(SELECT a.name FROM apps a WHERE a.id = e.app_id)'
-      ]
+      ],
+      filters
     },
     query,
     mapEventRow
@@ -174,7 +203,8 @@ export function searchEvents(
 
 export function searchDeliveries(
   database: DatabaseSync,
-  query: ListQuery
+  query: ListQuery,
+  filters: ListFilterDefinition[] = DELIVERY_LIST_FILTERS
 ): ListPage<WebhookDeliveryRecord> {
   return queryPaginated<any, WebhookDeliveryRecord>(
     database,
@@ -189,7 +219,8 @@ export function searchDeliveries(
         'd.app_id',
         'CAST(d.last_status_code AS TEXT)',
         '(SELECT a.name FROM apps a WHERE a.id = d.app_id)'
-      ]
+      ],
+      filters
     },
     query,
     mapDeliveryRow
