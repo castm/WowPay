@@ -36,7 +36,7 @@ export function resetAccountPollBackoffStates(): void {
   accountPollBackoffStates.clear();
 }
 
-function getEarliestRelevantOrderCreatedAt(
+export function getEarliestRelevantOrderCreatedAt(
   database: DatabaseSync,
   accountId: string,
   now: Date,
@@ -47,6 +47,7 @@ function getEarliestRelevantOrderCreatedAt(
     .prepare(
       `SELECT MIN(created_at) AS earliest FROM orders
        WHERE alipay_account_id = ?
+         AND archived_at IS NULL
          AND (
            status = 'pending'
            OR (status = 'expired' AND closed_at IS NOT NULL AND closed_at >= ?)

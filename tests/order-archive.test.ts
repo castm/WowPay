@@ -9,6 +9,9 @@ import {
 } from '@/src/services/order-archive-service';
 import { listOrders } from '@/src/services/order-service';
 import { listReceipts } from '@/src/services/receipt-service';
+import { attachReceiptToOrderManually } from '@/src/services/admin-order-action-service';
+import { redeliverWebhookManually } from '@/src/worker/notifier';
+import { getEarliestRelevantOrderCreatedAt } from '@/src/worker/poller';
 
 type TestDatabase = ReturnType<typeof openDatabase>;
 
@@ -363,5 +366,190 @@ describe('order archive service', () => {
     expect(listReceipts(database).map((receipt) => receipt.id)).toContain('rcp_other');
     expect(listEvents(database).map((event) => event.id)).toContain('evt_other');
     expect(listDeliveries(database).map((delivery) => delivery.id)).toContain('dlv_other');
+  });
+});
+
+describe('archive guards and poll relevance', () => {
+  it('rejects manual redelivery for an archived delivery and leaves its status unchanged', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_g1', orderNo: 'WP_G1', status: 'paid' });
+    insertEvent(database, { id: 'evt_g1', orderId: 'ord_g1' });
+    insertDelivery(database, {
+      id: 'dlv_g1',
+      eventId: 'uuid_evt_g1',
+      status: 'abandoned',
+      attempts: 8
+    });
+    database.prepare("UPDATE webhook_deliveries SET archived_at = '2026-01-05T00:00:00.000Z' WHERE id = 'dlv_g1'").run();
+
+    expect(redeliverWebhookManually(database, 'dlv_g1')).toBe(false);
+    const row = database.prepare("SELECT status, archived_at FROM webhook_deliveries WHERE id = 'dlv_g1'").get() as {
+      status: string;
+      archived_at: string | null;
+    };
+    expect(row.status).toBe('abandoned');
+    expect(row.archived_at).toBe('2026-01-05T00:00:00.000Z');
+  });
+
+  it('rejects manual redelivery when only the event is archived', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_g2', orderNo: 'WP_G2', status: 'paid' });
+    insertEvent(database, { id: 'evt_g2', orderId: 'ord_g2' });
+    insertDelivery(database, {
+      id: 'dlv_g2',
+      eventId: 'uuid_evt_g2',
+      status: 'abandoned',
+      attempts: 8
+    });
+    database.prepare("UPDATE events SET archived_at = '2026-01-05T00:00:00.000Z' WHERE id = 'evt_g2'").run();
+
+    expect(redeliverWebhookManually(database, 'dlv_g2')).toBe(false);
+    const row = database.prepare("SELECT status FROM webhook_deliveries WHERE id = 'dlv_g2'").get() as {
+      status: string;
+    };
+    expect(row.status).toBe('abandoned');
+  });
+
+  it('allows manual redelivery for an active delivery and resets it to pending', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_g3', orderNo: 'WP_G3', status: 'paid' });
+    insertEvent(database, { id: 'evt_g3', orderId: 'ord_g3' });
+    insertDelivery(database, {
+      id: 'dlv_g3',
+      eventId: 'uuid_evt_g3',
+      status: 'abandoned',
+      attempts: 8
+    });
+
+    expect(redeliverWebhookManually(database, 'dlv_g3')).toBe(true);
+    const row = database.prepare("SELECT status, attempts FROM webhook_deliveries WHERE id = 'dlv_g3'").get() as {
+      status: string;
+      attempts: number;
+    };
+    expect(row.status).toBe('pending');
+    expect(row.attempts).toBe(8);
+  });
+
+  it('rejects manual attach when the order is archived', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_g4', orderNo: 'WP_G4', status: 'paid' });
+    insertReceipt(database, {
+      id: 'rcp_g4',
+      accountLogId: 'LOG_G4',
+      matchState: 'orphan'
+    });
+    expectArchiveOk(archiveOrder(database, 'WP_G4'));
+
+    expect(attachReceiptToOrderManually(database, 'rcp_g4', 'ord_g4')).toBe(false);
+    const receipt = database
+      .prepare("SELECT match_state, matched_order_id FROM receipts WHERE id = 'rcp_g4'")
+      .get() as { match_state: string; matched_order_id: string | null };
+    expect(receipt.match_state).toBe('orphan');
+    expect(receipt.matched_order_id).toBeNull();
+    const eventCount = database
+      .prepare("SELECT COUNT(*) AS total FROM events WHERE order_id = 'ord_g4'")
+      .get() as { total: number };
+    expect(Number(eventCount.total)).toBe(0);
+    const order = database
+      .prepare("SELECT status, paid_at, matched_receipt_id FROM orders WHERE id = 'ord_g4'")
+      .get() as { status: string; paid_at: string | null; matched_receipt_id: string | null };
+    expect(order.status).toBe('paid');
+    expect(order.paid_at).toBe('2026-01-01T00:00:00.000Z');
+    expect(order.matched_receipt_id).toBeNull();
+  });
+
+  it('rejects manual attach when the receipt is archived', () => {
+    const database = setup();
+    insertOrder(database, { id: 'ord_g5', orderNo: 'WP_G5', status: 'pending' });
+    insertReceipt(database, {
+      id: 'rcp_g5',
+      accountLogId: 'LOG_G5',
+      matchState: 'orphan'
+    });
+    database
+      .prepare("UPDATE receipts SET archived_at = '2026-01-05T00:00:00.000Z' WHERE id = 'rcp_g5'")
+      .run();
+
+    expect(attachReceiptToOrderManually(database, 'rcp_g5', 'ord_g5')).toBe(false);
+    const order = database
+      .prepare("SELECT status, matched_receipt_id FROM orders WHERE id = 'ord_g5'")
+      .get() as { status: string; matched_receipt_id: string | null };
+    expect(order.status).toBe('pending');
+    expect(order.matched_receipt_id).toBeNull();
+    const receipt = database
+      .prepare("SELECT match_state, matched_order_id FROM receipts WHERE id = 'rcp_g5'")
+      .get() as { match_state: string; matched_order_id: string | null };
+    expect(receipt.match_state).toBe('orphan');
+    expect(receipt.matched_order_id).toBeNull();
+  });
+
+  it('ignores archived orders when computing poll relevance', () => {
+    const database = setup();
+    insertOrder(database, {
+      id: 'ord_poll_1',
+      orderNo: 'WP_POLL_1',
+      status: 'expired',
+      createdAt: '2026-01-01T00:00:01.000Z'
+    });
+    database
+      .prepare("UPDATE orders SET closed_at = '2026-01-01T00:05:00.000Z' WHERE id = 'ord_poll_1'")
+      .run();
+    database
+      .prepare(
+        `UPDATE orders SET alipay_account_id = 'acct_poll' WHERE id = 'ord_poll_1'`
+      )
+      .run();
+    const now = new Date('2026-01-01T00:06:00.000Z');
+    expect(getEarliestRelevantOrderCreatedAt(database, 'acct_poll', now, 600)).toBe(
+      '2026-01-01T00:00:01.000Z'
+    );
+
+    database
+      .prepare("UPDATE orders SET archived_at = '2026-01-01T00:06:30.000Z' WHERE id = 'ord_poll_1'")
+      .run();
+    expect(getEarliestRelevantOrderCreatedAt(database, 'acct_poll', now, 600)).toBeNull();
+  });
+
+  it('keeps unarchived pending and within-grace expired orders relevant to polling', () => {
+    const database = setup();
+    insertOrder(database, {
+      id: 'ord_poll_pending',
+      orderNo: 'WP_POLL_PENDING',
+      status: 'pending',
+      createdAt: '2026-01-01T00:00:05.000Z'
+    });
+    insertOrder(database, {
+      id: 'ord_poll_expired_recent',
+      orderNo: 'WP_POLL_EXPIRED_RECENT',
+      status: 'expired',
+      createdAt: '2026-01-01T00:00:02.000Z'
+    });
+    insertOrder(database, {
+      id: 'ord_poll_expired_old',
+      orderNo: 'WP_POLL_EXPIRED_OLD',
+      status: 'expired',
+      createdAt: '2026-01-01T00:00:01.000Z'
+    });
+    database
+      .prepare("UPDATE orders SET alipay_account_id = 'acct_poll', closed_at = '2026-01-01T00:05:30.000Z' WHERE id = 'ord_poll_expired_recent'")
+      .run();
+    database
+      .prepare("UPDATE orders SET alipay_account_id = 'acct_poll', closed_at = '2026-01-01T00:00:00.500Z' WHERE id = 'ord_poll_expired_old'")
+      .run();
+    database
+      .prepare("UPDATE orders SET alipay_account_id = 'acct_poll' WHERE id = 'ord_poll_pending'")
+      .run();
+    const now = new Date('2026-01-01T00:06:00.000Z');
+
+    expect(getEarliestRelevantOrderCreatedAt(database, 'acct_poll', now, 300)).toBe(
+      '2026-01-01T00:00:02.000Z'
+    );
+
+    database
+      .prepare("UPDATE orders SET archived_at = '2026-01-01T00:06:30.000Z' WHERE id = 'ord_poll_expired_recent'")
+      .run();
+    expect(getEarliestRelevantOrderCreatedAt(database, 'acct_poll', now, 300)).toBe(
+      '2026-01-01T00:00:05.000Z'
+    );
   });
 });

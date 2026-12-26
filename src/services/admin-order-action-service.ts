@@ -20,6 +20,7 @@ export function attachReceiptToOrderManually(
   const receipt = getReceiptById(database, receiptId);
   const order = getOrderById(database, orderId);
   if (!receipt || !order) return false;
+  if (receipt.archivedAt !== null || order.archivedAt !== null) return false;
   if (receipt.alipayAccountId !== order.alipayAccountId) return false;
   if (
     receipt.matchState !== 'orphan' &&

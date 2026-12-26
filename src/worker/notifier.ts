@@ -167,10 +167,23 @@ export function redeliverWebhookManually(
   database: DatabaseSync,
   deliveryId: string
 ): boolean {
+  const archivedRow = database
+    .prepare(
+      `SELECT d.archived_at AS delivery_archived_at, e.archived_at AS event_archived_at
+       FROM webhook_deliveries d
+       LEFT JOIN events e ON e.event_id = d.event_id
+       WHERE d.id = ?`
+    )
+    .get(deliveryId) as
+    | { delivery_archived_at: string | null; event_archived_at: string | null }
+    | undefined;
+  if (!archivedRow || archivedRow.delivery_archived_at !== null || archivedRow.event_archived_at !== null) {
+    return false;
+  }
   const now = nowIso();
   const result = database
     .prepare(
-      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE id = ?"
+      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL"
     )
     .run(now, now, deliveryId);
   return Number(result.changes) === 1;
